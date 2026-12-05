@@ -173,7 +173,8 @@ export const emailTools: ToolDefinition[] = [
           mode: details.mode,
           inReplyTo: params.inReplyTo
         });
-        return result;
+        // Echo the requested mode; Thunderbird's own enum (sendLater/sendNow) stays visible.
+        return result.success === false ? result : { ...result, thunderbirdMode: result.mode, mode: params.mode ?? 'later' };
       } catch (error) {
         return {
           success: false,

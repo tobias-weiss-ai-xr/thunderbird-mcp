@@ -70,6 +70,7 @@ describe('buildSendDetails', () => {
     expect(emailTs).toContain('inReplyTo: params.inReplyTo');
     expect(emailTs).not.toContain('customHeaders');
     expect(emailTs).not.toContain('emails: result.emails || []'); // an extension error must not become an empty success
+    expect(emailTs).toContain("thunderbirdMode: result.mode, mode: params.mode ?? 'later'"); // answer in the tool's own vocabulary
   });
 });
 
