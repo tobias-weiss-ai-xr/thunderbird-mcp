@@ -314,8 +314,10 @@ function extractKeyPoints(subject: string, body: string): string[] {
   ];
 
   actionPatterns.forEach(pattern => {
-    const matches = text.match(pattern);
-    matches?.forEach(match => {
+    // matchAll() so the capture group is [1] of a match object; match() with
+    // the g flag returns plain strings, where [1] is just the 2nd character.
+    const matches = text.matchAll(pattern);
+    for (const match of matches) {
       const point = match[1] || match[0];
       if (point.length > 10 && point.length < 200) {
         // Capitalize first letter
@@ -324,7 +326,7 @@ function extractKeyPoints(subject: string, body: string): string[] {
           points.push(capitalized);
         }
       }
-    });
+    }
   });
 
   return points.slice(0, 10); // Limit to 10 key points
@@ -360,22 +362,22 @@ function suggestCategories(subject: string, body: string): string[] {
 function classifyEmail(subject: string, body: string, from: string, customCategories?: string[]): string {
   const categories = suggestCategories(subject, body);
 
-  // Priority-based classification
-  const priorityOrder = ['urgent', 'work', 'finance', 'personal', 'newsletter', 'shopping', 'travel', 'general'];
-
-  for (const category of priorityOrder) {
-    if (categories.includes(category)) {
-      return category;
-    }
-  }
-
-  // Check custom categories
+  // Explicit caller categories win over the built-in heuristics.
   if (customCategories && customCategories.length > 0) {
     const text = `${subject} ${body}`.toLowerCase();
     for (const category of customCategories) {
       if (text.includes(category.toLowerCase())) {
         return category;
       }
+    }
+  }
+
+  // Priority-based classification
+  const priorityOrder = ['urgent', 'work', 'finance', 'personal', 'newsletter', 'shopping', 'travel', 'general'];
+
+  for (const category of priorityOrder) {
+    if (categories.includes(category)) {
+      return category;
     }
   }
 
@@ -580,32 +582,34 @@ export async function classifyEmailToFolder(
   
   // Score each available folder
   const scores: { folder: string; score: number; reason: string }[] = [];
-  
+
   for (const folderName of availableFolders) {
     const result = calculateFolderScore(folderName, text, senderDomain, from);
     scores.push(result);
   }
-  
-  // Sort by score descending
-  scores.sort((a, b) => b.score - a.score);
-  
-  const best = scores[0];
-  const alternatives = scores.slice(1, 3).map(s => ({ folder: s.folder, confidence: s.score / 100 }));
-  
-  // Check training data for exact matches or similar content
+
+  // Apply the learned-feedback boost BEFORE picking the winner: sub-threshold
+  // folders collapse into an Inbox fallback, so the trained folder needs its
+  // own entry or the boost would never be visible in the result.
   const trainingMatch = findTrainingMatch(subject, body, from);
-  if (trainingMatch) {
-    const trainedFolder = trainingMatch.correctFolder;
-    if (availableFolders.includes(trainedFolder)) {
-      // Boost score for trained folder
-      const trainedIndex = scores.findIndex(s => s.folder === trainedFolder);
-      if (trainedIndex >= 0) {
-        scores[trainedIndex].score = Math.min(100, scores[trainedIndex].score + 30);
-        scores.sort((a, b) => b.score - a.score);
+  if (trainingMatch && availableFolders.includes(trainingMatch.correctFolder)) {
+    const trainedIndex = scores.findIndex((s) => s.folder === trainingMatch.correctFolder);
+    if (trainedIndex >= 0) {
+      scores[trainedIndex].score = Math.min(100, scores[trainedIndex].score + 30);
+      if (!scores[trainedIndex].reason.includes('Learned')) {
+        scores[trainedIndex].reason = `${scores[trainedIndex].reason}; Learned from past feedback`;
       }
+    } else {
+      scores.push({ folder: trainingMatch.correctFolder, score: 60, reason: 'Learned from past feedback' });
     }
   }
-  
+
+  // Sort by score descending
+  scores.sort((a, b) => b.score - a.score);
+
+  const best = scores[0];
+  const alternatives = scores.slice(1, 3).map((s) => ({ folder: s.folder, confidence: s.score / 100 }));
+
   const classification: FolderClassification = {
     emailId,
     suggestedFolder: best.folder,

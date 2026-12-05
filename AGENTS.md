@@ -30,7 +30,7 @@ thunderbird-mcp-server/src/
 | Module | Purpose | Key Functions |
 |--------|---------|---------------|
 | tools/*.ts | MCP tool definitions | emailTools, calendarTools, contactTools, automationTools, aiTools |
-| bridge/http.ts | HTTP bridge + no-mock policy | communicateWithThunderbird, startHTTPServer, NOT_CONNECTED_ERROR |
+| bridge/http.ts | HTTP bridge + no-mock policy (Bridge class) | communicateWithThunderbird, startHTTPServer, Bridge, NOT_CONNECTED_ERROR |
 | types/bridge.ts | Shared bridge/tool types | BridgeRequest, BridgeResponse, MessageId, ToolDefinition |
 | emailService.ts | Email management | fetchEmails, sendEmail, deleteEmail, batch operations |
 | calendarService.ts | Calendar management | fetchEvents, createEvent, deleteEvent |

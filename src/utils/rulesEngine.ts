@@ -40,7 +40,8 @@ export const applyRules = (email: any) => {
 
     switch (operator) {
       case 'contains':
-        conditionMet = typeof emailValue === 'string' && emailValue.includes(value);
+        // Case-insensitive: subjects/senders are rarely written exactly as the rule value.
+        conditionMet = typeof emailValue === 'string' && emailValue.toLowerCase().includes(String(value).toLowerCase());
         break;
       case 'equals':
         conditionMet = emailValue === value;

@@ -34,6 +34,8 @@ It covers:
 | `tests/mcpServer.test.ts` | side-effect-free module load, FastMCP tool translation |
 | `tests/noMock.test.ts` | no-mock fallback contract, bridge hand-out-once, loopback bind |
 | `tests/sendModes.test.ts` | send_email modes (`later/send/draft`), `buildSendDetails`, extension source checks |
+| `tests/aiService.test.ts` | rule-based AI service (analysis, categorization, drafts, folder classification, training) |
+| `tests/rulesEngine.test.ts` | automation rules (`applyRules`, upsert/delete with fs writes mocked) |
 | `tests/toolsRegistration.test.ts` | every expected tool registered exactly once |
 | `tests/integration.test.ts` | **e2e**: bridge endpoints + full tool round-trips with a simulated extension |
 

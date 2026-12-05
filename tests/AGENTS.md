@@ -15,7 +15,9 @@ tests/
 ├── noMock.test.ts            # no-mock fallback contract + bridge behaviour
 ├── sendModes.test.ts         # send_email modes/buildSendDetails + extension source checks
 ├── toolsRegistration.test.ts # every expected tool registered exactly once
-└── integration.test.ts       # e2e: bridge endpoints + full tool round-trips
+├── integration.test.ts       # e2e: bridge endpoints + full tool round-trips
+├── aiService.test.ts         # rule-based AI service unit tests
+└── rulesEngine.test.ts       # automation rule engine unit tests (writes mocked)
 ```
 
 ## CONVENTIONS
