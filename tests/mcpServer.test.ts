@@ -1,69 +1,41 @@
 // tests/mcpServer.test.ts
-// Unit tests for MCP server - Note: FastMCP tools are stored internally and not directly accessible
+// Unit tests for the MCP server wiring: module loads side-effect free,
+// FastMCP instances work, every tool is translated into the FastMCP >= 3
+// shape (JSON Schema with a required list).
 
 import { FastMCP } from 'fastmcp';
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, expect, test } from 'bun:test';
 
 describe('Thunderbird MCP Server - Module Loading', () => {
-  it('should import the server module without errors', async () => {
-    // Mock Bun's serve function to prevent HTTP server startup during test import
-    const mockServe = jest.fn();
-    
-    // Mock the bun module with our custom serve function
-    jest.mock('bun', () => {
-      const originalBun = jest.requireActual('bun') as any;
-      return {
-        ...originalBun,
-        serve: mockServe
-      };
-    });
-
-    try {
-      // Set environment to disable HTTP server during this test
-      const originalEnv = process.env.ENABLE_HTTP_SERVER;
-      process.env.ENABLE_HTTP_SERVER = 'false';
-      
-      const serverModule = await import('../src/index');
-      expect(serverModule).toBeDefined();
-      
-      // Restore original environment
-      process.env.ENABLE_HTTP_SERVER = originalEnv;
-    } finally {
-      // Reset mocks to prevent test pollution
-      jest.resetAllMocks();
-    }
+  test('imports the server module without starting anything', async () => {
+    // Importing src/index must stay side-effect free (no server, no MCP start):
+    // noMock.test.ts and integration.test.ts rely on this to start the bridge
+    // themselves on their own port.
+    const serverModule = await import('../src/index');
+    expect(serverModule).toBeDefined();
+    expect(typeof serverModule.getTool).toBe('function');
+    expect(typeof serverModule.startHTTPServer).toBe('function');
+    expect(typeof serverModule.stopHTTPServer).toBe('function');
   });
 
-  it('should create a FastMCP instance', () => {
-    const testServer = new FastMCP({
-      name: 'test-server',
-      version: '1.0.0'
-    });
-    expect(testServer).toBeInstanceOf(FastMCP);
-  });
-
-  it('should have start method available', () => {
-    const testServer = new FastMCP({
-      name: 'test-server',
-      version: '1.0.0'
-    });
-    expect(typeof testServer.start).toBe('function');
+  test('creates a FastMCP instance with a start method', () => {
+    const server = new FastMCP({ name: 'test-server', version: '1.0.0' });
+    expect(server).toBeInstanceOf(FastMCP);
+    expect(typeof server.start).toBe('function');
   });
 });
 
 describe('Thunderbird MCP Server - Tools Registration', () => {
-  // The tool files use the flat 2.x parameter shape. index.ts translates it
-  // once (jsonSchemaAdapter + execute) so FastMCP >= 3 accepts every tool.
-  it('registers every email, calendar, contact and automation tool with FastMCP without throwing', async () => {
+  test('registers every email, calendar, contact and automation tool with FastMCP without throwing', async () => {
     const { getTools } = await import('../src/index');
     const names = getTools().map((tool) => tool.name);
 
-    for (const expected of ['fetch_emails', 'fetch_events', 'fetch_contacts', 'list_automation_rules']) {
+    for (const expected of ['fetch_emails', 'send_email', 'fetch_events', 'fetch_contacts', 'list_automation_rules']) {
       expect(names).toContain(expected);
     }
   });
 
-  it('translates the flat parameter shape into a JSON Schema with a required list', async () => {
+  test('translates the flat parameter shape into a JSON Schema with a required list', async () => {
     const { toFastMcpTool } = await import('../src/index');
     const translated = toFastMcpTool({
       name: 'probe',
@@ -81,14 +53,5 @@ describe('Thunderbird MCP Server - Tools Registration', () => {
       properties: { to: { type: 'string', description: 'recipient' }, cc: { type: 'string' } },
       required: ['to']
     });
-  });
-});
-
-describe('Thunderbird MCP Server - Tool Handlers', () => {
-  it('should have a communicateWithThunderbird helper function', async () => {
-    const serverModule = await import('../src/index');
-    // The module exports default and has this function internally
-    // We can't test it directly but we verify the module loads
-    expect(serverModule).toBeDefined();
   });
 });

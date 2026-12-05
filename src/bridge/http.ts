@@ -90,7 +90,7 @@ export async function communicateWithThunderbird(message: BridgeRequest): Promis
  */
 export async function sendToThunderbirdHTTP(message: BridgeRequest): Promise<BridgeResponse> {
   // Generate a unique message ID
-  const messageId: MessageId = `msg-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  const messageId: MessageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
   return new Promise<BridgeResponse>((resolve, reject) => {
     // Set up a timeout

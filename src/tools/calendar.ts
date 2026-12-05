@@ -31,6 +31,8 @@ export const calendarTools: ToolDefinition[] = [
           action: 'fetchEvents',
           ...params
         });
+        // An extension error must stay an error, not become an empty event list.
+        if (result.success === false) return result;
         return {
           success: true,
           events: result.events || []

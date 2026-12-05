@@ -293,6 +293,8 @@ export const emailTools: ToolDefinition[] = [
           action: 'listFolders',
           accountId: params.accountId
         });
+        // An extension error must stay an error, not become an empty folder list.
+        if (result.success === false) return result;
         return {
           success: true,
           folders: result.folders || []

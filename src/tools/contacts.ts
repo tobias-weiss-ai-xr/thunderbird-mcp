@@ -26,6 +26,8 @@ export const contactTools: ToolDefinition[] = [
           action: 'fetchContacts',
           ...params
         });
+        // An extension error must stay an error, not become an empty contact list.
+        if (result.success === false) return result;
         return {
           success: true,
           contacts: result.contacts || []
