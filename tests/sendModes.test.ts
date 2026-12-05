@@ -1,7 +1,7 @@
 // tests/sendModes.test.ts
 // Tests for the SEND-LATER feature:
-//   - send_email tool: mode (later|send|draft, default later), inReplyTo, references
-//   - buildSendDetails pure helper (mode mapping, references default, In-Reply-To header)
+//   - send_email tool: mode (later|send|draft, default later), inReplyTo
+//   - buildSendDetails pure helper (mode mapping, recipients)
 //   - extension/background.js source-level checks (testable without Thunderbird)
 //
 // Run with: bun test tests/sendModes.test.ts
@@ -13,28 +13,22 @@ import { getTool } from '../src/index';
 import { buildSendDetails } from '../src/tools/email';
 
 describe('send_email tool definition', () => {
-  const tool = getTool('send_email');
-
-  test('send_email tool is registered', () => {
-    expect(tool).toBeDefined();
-  });
+  const parameters = getTool('send_email')!.parameters;
 
   test('mode parameter defaults to "later" and allows later|send|draft', () => {
-    expect(tool!.parameters.mode).toBeDefined();
-    expect(tool!.parameters.mode.default).toBe('later');
-    expect(tool!.parameters.mode.enum).toEqual(['later', 'send', 'draft']);
-    expect(tool!.parameters.mode.required).toBe(false);
+    expect(parameters.mode.default).toBe('later');
+    expect(parameters.mode.enum).toEqual(['later', 'send', 'draft']);
+    expect(parameters.mode.required).toBe(false);
   });
 
-  test('inReplyTo and references parameters are declared', () => {
-    expect(tool!.parameters.inReplyTo).toBeDefined();
-    expect(tool!.parameters.inReplyTo.type).toBe('string');
-    expect(tool!.parameters.references).toBeDefined();
-    expect(tool!.parameters.references.type).toBe('string');
+  test('inReplyTo is declared; references is kept only as a deprecated no-op', () => {
+    expect(parameters.inReplyTo.type).toBe('string');
+    expect(parameters.references.type).toBe('string');
+    expect(parameters.references.description).toContain('Deprecated');
   });
 });
 
-describe('buildSendDetails mode mapping', () => {
+describe('buildSendDetails', () => {
   test('maps later -> sendLater, send -> sendNow, draft -> draft', () => {
     expect(buildSendDetails({ mode: 'later' }).mode).toBe('sendLater');
     expect(buildSendDetails({ mode: 'send' }).mode).toBe('sendNow');
@@ -45,28 +39,19 @@ describe('buildSendDetails mode mapping', () => {
     expect(buildSendDetails({}).mode).toBe('sendLater');
     expect(buildSendDetails({ to: 'a@b.c', subject: 's', body: 'b' }).mode).toBe('sendLater');
   });
-});
 
-describe('buildSendDetails threading headers', () => {
-  test('splits references on whitespace', () => {
-    const details = buildSendDetails({
-      mode: 'later',
-      inReplyTo: '<a@example.com>',
-      references: '<a@example.com> <b@example.com> <c@example.com>'
+  // Verified against comm-central (TB 153): Thunderbird keeps only X- entries of
+  // customHeaders and NewMessageDetails has no references field, so threading
+  // headers must not travel in the details at all.
+  test('carries no threading headers, whatever inReplyTo/references say', () => {
+    expect(buildSendDetails({ inReplyTo: '<x@example.com>', references: '<p@example.com>' })).toEqual({
+      to: [],
+      cc: [],
+      bcc: [],
+      subject: '',
+      body: '',
+      mode: 'sendLater'
     });
-    expect(details.references).toEqual(['<a@example.com>', '<b@example.com>', '<c@example.com>']);
-  });
-
-  test('defaults references to [inReplyTo] and adds an In-Reply-To custom header', () => {
-    const details = buildSendDetails({ mode: 'later', inReplyTo: '<x@example.com>' });
-    expect(details.references).toEqual(['<x@example.com>']);
-    expect(details.customHeaders).toEqual([{ name: 'In-Reply-To', value: '<x@example.com>' }]);
-  });
-
-  test('without inReplyTo/references yields references [] and no In-Reply-To header', () => {
-    const details = buildSendDetails({ mode: 'send' });
-    expect(details.references).toEqual([]);
-    expect(details.customHeaders).toEqual([]);
   });
 
   test('keeps recipient arrays and normalizes comma-separated recipients', () => {
@@ -79,6 +64,13 @@ describe('buildSendDetails threading headers', () => {
     expect(details.cc).toEqual(['cc1@example.com', 'cc2@example.com']);
     expect(details.bcc).toEqual(['bcc@example.com']);
   });
+
+  test('the handler passes inReplyTo through to the extension and nothing else threading-related', () => {
+    const emailTs = fs.readFileSync(path.join(__dirname, '..', 'src', 'tools', 'email.ts'), 'utf8');
+    expect(emailTs).toContain('inReplyTo: params.inReplyTo');
+    expect(emailTs).not.toContain('customHeaders');
+    expect(emailTs).not.toContain('emails: result.emails || []'); // an extension error must not become an empty success
+  });
 });
 
 describe('extension background.js source', () => {
@@ -90,8 +82,46 @@ describe('extension background.js source', () => {
     expect(matches.length).toBe(1);
   });
 
-  test('uses messages.sendMessage (TB 153+) and compose.beginNew (TB 90-152 fallback)', () => {
-    expect(source).toContain('messages.sendMessage');
-    expect(source).toContain('compose.beginNew');
+  // The only API path that sets In-Reply-To/References is a reply window on the
+  // original message; a missing original (or TB 90-152) falls back to beginNew.
+  test('threads via messages.query + compose.beginReply, otherwise beginNew / messages.sendMessage', () => {
+    expect(source).toContain('messages.query({');
+    expect(source).toContain('headerMessageId: String(request.inReplyTo)');
+    expect(source).toContain("compose.beginReply(replyToId, 'replyToSender', details)");
+    expect(source).toContain('compose.beginNew(');
+    expect(source).toContain('messages.sendMessage(');
+    expect(source).not.toContain('customHeaders');
+  });
+
+  // Verified against comm-central schemas: messages.remove, messages.update
+  // ({newFolderId}), folders.list and contacts.remove do not exist.
+  test('uses the real delete/archive/folder/contact APIs', () => {
+    expect(source).not.toContain('messages.remove(');
+    expect(source).toContain('messages.delete(');
+    expect(source).toContain('messages.archive(');
+    expect(source).not.toContain('newFolderId');
+    expect(source).not.toContain('folders.list(');
+    expect(source).toContain('folders.getSubFolders(account.id, true)');
+    expect(source).toContain('folders.getSubFolders(accountId, true)');
+    expect(source).not.toContain('contacts.remove(');
+    expect(source).toContain('contacts.delete(');
+    // messages.list pages through a MessageList on TB 115+ (an array on older versions)
+    expect(source.match(/await listMessages\(/g)?.length).toBe(2);
+    expect(source).toContain('messages.continueList(');
+    expect(source).toContain('listMessages(folder.id, limit - emails.length)'); // stop paging once the caller has enough
+    // Thunderbird message ids are integers while the tool schemas declare strings
+    expect(source.match(/Number\(request\.emailId\)/g)?.length).toBe(3);
+    expect(source.match(/request\.ids\.map\(Number\)/g)?.length).toBe(2);
+  });
+
+  test('requests every permission the called Thunderbird APIs require', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'extension', 'manifest.json'), 'utf8'));
+    for (const permission of [
+      'accountsRead', 'messagesRead', 'messagesMove', 'messagesDelete',
+      'messages.send', 'messages.save', 'compose.send', 'compose.save',
+      'http://localhost/*'
+    ]) {
+      expect(manifest.permissions).toContain(permission);
+    }
   });
 });

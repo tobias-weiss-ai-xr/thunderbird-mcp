@@ -121,7 +121,7 @@ function getHandlerForAction(action) {
 // Fetch a single email with full content
 async function handleFetchEmail(request) {
   try {
-    const message = await browser.messages.get(request.emailId);
+    const message = await browser.messages.get(Number(request.emailId)); // TB ids are integers, tool schemas say string
     const fullMessage = await browser.messages.getFull(message.id);
     
     return {
@@ -146,7 +146,8 @@ async function handleFetchEmail(request) {
 // Move an email to a specific folder
 async function handleMoveEmail(request) {
   try {
-    const { emailId, targetFolder } = request;
+    const { targetFolder } = request;
+    const emailId = Number(request.emailId);
     
     // First, get the email to find its account
     const message = await browser.messages.get(emailId);
@@ -157,7 +158,7 @@ async function handleMoveEmail(request) {
     }
     
     // Find the target folder
-    const folders = await browser.folders.list(accountId);
+    const folders = await browser.folders.getSubFolders(accountId, true);
     let targetFolderObj = folders.find(f => 
       f.name.toLowerCase() === targetFolder.toLowerCase() ||
       f.id === targetFolder
@@ -201,7 +202,7 @@ async function handleListFolders(request) {
     for (const account of accounts) {
       if (request.accountId && account.id !== request.accountId) continue;
       
-      const folders = await browser.folders.list(account.id);
+      const folders = await browser.folders.getSubFolders(account.id, true);
       
       // Recursively get subfolders
       async function getSubfolders(folder, depth = 0) {
@@ -241,6 +242,20 @@ async function handleListFolders(request) {
 
 // ============== EMAIL HANDLERS (continued) ==============
 
+// TB 115+: messages.list returns a MessageList whose pages arrive via continueList
+// (the first page can be empty while the folder database is still loading).
+async function listMessages(folderId, limit = Infinity) {
+  let list = await browser.messages.list(folderId);
+  if (Array.isArray(list)) return list; // TB < 115
+  const all = [];
+  for (let page = 0; page < 200 && all.length < limit; page++) {
+    all.push(...list.messages);
+    if (!list.id) break;
+    list = await browser.messages.continueList(list.id);
+  }
+  return all;
+}
+
 async function handleFetchEmails(request) {
   try {
     const accounts = await browser.accounts.list();
@@ -254,11 +269,11 @@ async function handleFetchEmails(request) {
     for (const account of accounts) {
       if (targetAccountId && account.id !== targetAccountId) continue;
 
-      const folders = await browser.folders.list(account.id);
+      const folders = await browser.folders.getSubFolders(account.id, true);
       for (const folder of folders) {
         if (targetFolderId && folder.id !== targetFolderId) continue;
 
-        const messages = await browser.messages.list(folder.id);
+        const messages = await listMessages(folder.id, limit - emails.length);
         for (const message of messages) {
           if (emails.length >= limit) break;
 
@@ -298,71 +313,65 @@ async function handleSendEmail(request) {
       sendNow: 'sendNow'
     }[mode] || 'sendLater';
 
-    const inReplyTo = request.inReplyTo || '';
-    const references = request.references
-      ? toStringArray(request.references)
-      : (inReplyTo ? [inReplyTo] : []);
+    // Threading: Thunderbird drops every non-X- custom header and
+    // NewMessageDetails has no field for In-Reply-To/References, so the only API
+    // path that threads is a reply window on the original message. An original
+    // that is not in Thunderbird sends unthreaded.
+    let replyToId = null;
+    if (request.inReplyTo && browser.messages.query) {
+      const found = await browser.messages.query({
+        headerMessageId: String(request.inReplyTo).replace(/[<>]/g, '')
+      });
+      if (found.messages.length) replyToId = found.messages[0].id;
+    }
 
     const details = {
       to: toArray(request.to),
       cc: toArray(request.cc),
       bcc: toArray(request.bcc),
       subject: request.subject || '',
-      body: request.body || '',
-      references
+      body: request.body || ''
     };
 
-    if (inReplyTo) {
-      details.customHeaders = [{ name: 'In-Reply-To', value: inReplyTo }];
-    }
+    const nativeResult = (result, usedMode) => ({
+      success: true,
+      mode: usedMode,
+      headerMessageId: result && result.headerMessageId,
+      messages: ((result && result.messages) || []).map((m) => ({
+        id: m.id,
+        subject: m.subject,
+        folder: m.folder && m.folder.name
+      }))
+    });
+
+    // TB 90-152 and threaded sends: compose window, act, close the tab.
+    const viaComposeWindow = async (act) => {
+      const tab =
+        replyToId === null
+          ? await browser.compose.beginNew(undefined, details)
+          : await browser.compose.beginReply(replyToId, 'replyToSender', details);
+      try {
+        return await act(tab.id);
+      } finally {
+        await browser.tabs.remove(tab.id).catch(() => {});
+      }
+    };
 
     if (apiMode === 'draft') {
-      if (browser.messages.saveMessage) {
-        // TB 153+
-        const result = await browser.messages.saveMessage(details, { mode: 'draft' });
-        return {
-          success: true,
-          mode: 'draft',
-          headerMessageId: result && result.headerMessageId,
-          messages: (result && result.messages || []).map((m) => ({
-            id: m.id,
-            subject: m.subject,
-            folder: m.folder && m.folder.name
-          }))
-        };
+      if (browser.messages.saveMessage && replyToId === null) {
+        return nativeResult(
+          await browser.messages.saveMessage(details, { mode: 'draft' }),
+          'draft'
+        );
       }
-      // Fallback (TB 90-152): compose window, save draft, close the tab.
-      const tab = await browser.compose.beginNew(undefined, details);
-      try {
-        await browser.compose.saveMessage(tab.id, { mode: 'draft' });
-      } finally {
-        await browser.tabs.remove(tab.id);
-      }
+      await viaComposeWindow((tabId) => browser.compose.saveMessage(tabId, { mode: 'draft' }));
       return { success: true, mode: 'draft' };
     }
 
-    if (browser.messages.sendMessage) {
-      // TB 153+
-      const result = await browser.messages.sendMessage(details, { mode: apiMode }); // 'sendLater' | 'sendNow'
-      return {
-        success: true,
-        mode: apiMode,
-        headerMessageId: result && result.headerMessageId,
-        messages: (result && result.messages || []).map((m) => ({
-          id: m.id,
-          subject: m.subject,
-          folder: m.folder && m.folder.name
-        }))
-      };
+    if (browser.messages.sendMessage && replyToId === null) {
+      return nativeResult(await browser.messages.sendMessage(details, { mode: apiMode }), apiMode);
     }
-
-    // Fallback (TB 90-152): compose window, send, close the tab.
-    const tab = await browser.compose.beginNew(undefined, details);
-    try {
-      await browser.compose.sendMessage(tab.id, { mode: apiMode }); // 'sendLater' | 'sendNow'
-    } finally {
-      await browser.tabs.remove(tab.id);
-    }
+    await viaComposeWindow((tabId) => browser.compose.sendMessage(tabId, { mode: apiMode }));
     return { success: true, mode: apiMode };
   } catch (error) {
     console.error('[Extension] Failed to send email:', error);
@@ -370,7 +379,6 @@ async function handleSendEmail(request) {
   }
 }
 
-// Normalize a recipient value (array or comma-separated string) into an array.
 function toArray(value) {
   if (Array.isArray(value)) return value;
   if (!value) return [];
@@ -400,6 +408,7 @@ function mailAddressStrings(addresses) {
 }
 
 // List messages in the Outbox (read-only).
+
 async function handleListOutbox(request) {
   try {
     const accounts = await browser.accounts.list();
@@ -407,7 +416,7 @@ async function handleListOutbox(request) {
     let outboxAccountId = null;
 
     for (const account of accounts) {
-      const folders = await browser.folders.list(account.id);
+      const folders = await browser.folders.getSubFolders(account.id, true);
 
       // Descend recursively through subFolders.
       const stack = [...folders];
@@ -429,7 +438,7 @@ async function handleListOutbox(request) {
       return { success: false, error: 'Outbox folder not found' };
     }
 
-    const messages = await browser.messages.list(outbox.id);
+    const messages = await listMessages(outbox.id);
 
     return {
       success: true,
@@ -454,7 +463,7 @@ async function handleListOutbox(request) {
 
 async function handleDeleteEmail(request) {
   try {
-    await browser.messages.remove(request.emailId);
+    await browser.messages.delete([Number(request.emailId)]);
     return { success: true, message: 'Email deleted successfully' };
   } catch (error) {
     console.error('[Extension] Failed to delete email:', error);
@@ -465,9 +474,7 @@ async function handleDeleteEmail(request) {
 // Batch delete emails in Thunderbird
 async function handleBatchDeleteEmails(request) {
   try {
-    for (const id of request.ids) {
-      await browser.messages.remove(id);
-    }
+    await browser.messages.delete(request.ids.map(Number));
     return { success: true, message: 'Emails deleted successfully' };
   } catch (error) {
     console.error('[Extension] Failed to batch delete emails:', error);
@@ -479,14 +486,8 @@ async function handleBatchDeleteEmails(request) {
 // Batch archive emails in Thunderbird
 async function batchArchiveEmails(request) {
   try {
-    for (const id of request.ids) {
-      const message = await browser.messages.get(id);
-      const archiveFolderId = message.folder && message.folder.archiveFolder && message.folder.archiveFolder.id;
-      if (!archiveFolderId) {
-        return { success: false, error: 'archive folder not found' };
-      }
-      await browser.messages.update(id, { newFolderId: archiveFolderId });
-    }
+    // archive() honours the account's archive settings; messages.update cannot move.
+    await browser.messages.archive(request.ids.map(Number));
     return { success: true, message: 'Emails archived successfully' };
   } catch (error) {
     console.error('[Extension] Failed to batch archive emails:', error);
@@ -609,7 +610,7 @@ async function handleCreateContact(request) {
 
 async function handleDeleteContact(request) {
   try {
-    await browser.contacts.remove(request.contactId);
+    await browser.contacts.delete(request.contactId);
     return { success: true, message: 'Contact deleted successfully' };
   } catch (error) {
     console.error('[Extension] Failed to delete contact:', error);

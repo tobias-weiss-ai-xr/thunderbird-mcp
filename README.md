@@ -117,7 +117,9 @@ ENABLE_HTTP_SERVER=true bun run src/index.ts
 
 Under the hood these map to the Thunderbird API modes `sendLater` (Outbox), `sendNow` (immediate) and `draft` (Drafts).
 
-Threading headers: pass `inReplyTo` (a bracketed Message-ID, e.g. `<abc@example.com>`) and optionally `references` (space-separated Message-IDs, defaults to `inReplyTo`). The server maps these to the `In-Reply-To` / `References` headers. Messages placed in the Outbox or Drafts can be inspected with `get_outbox` (and the Drafts folder via `fetch_emails`).
+Threading: pass `inReplyTo` with the Message-ID of a mail that exists in Thunderbird (e.g. `<abc@example.com>`). Thunderbird keeps only `X-` entries of `customHeaders` and its `NewMessageDetails` has no references field, so the extension resolves the original via `messages.query({ headerMessageId })` and opens a real reply on it (`compose.beginReply`); Thunderbird then sets `In-Reply-To` / `References` itself. If the original is not in Thunderbird, the mail goes out unthreaded. (`references` is accepted but ignored.) Messages placed in the Outbox or Drafts can be inspected with `get_outbox` (and the Drafts folder via `fetch_emails`).
+
+Unattended sends: with the preference `mail.SpellCheckBeforeSend = true` Thunderbird opens every `send_email` in a visible compose window and runs the spell check before `later`/`send` complete — the tool then reports a timeout although the mail still reaches the Outbox once the dialog is confirmed. Disable the preference for unattended sends.
 
 ### Calendar Tools
 - `fetch_events` - Fetch calendar events

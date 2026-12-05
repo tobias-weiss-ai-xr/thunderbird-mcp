@@ -150,7 +150,7 @@ async function handleFetchEmails(request) {
   const emails = [];
   
   for (const account of accounts) {
-    const folders = await browser.folders.list(account.id);
+    const folders = await browser.folders.getSubFolders(account.id, true);
     for (const folder of folders) {
       const messages = await browser.messages.list(folder.id);
       emails.push(...messages.map(m => ({
@@ -302,8 +302,8 @@ at runtime:
 
 | Thunderbird version | Send / save mechanism                                                                                     |
 |---------------------|-----------------------------------------------------------------------------------------------------------|
-| **153+**            | Uses `browser.messages.sendMessage` / `browser.messages.saveMessage` in the background script              |
-| **90-152**          | Opens a compose window via `browser.compose.beginNew` and sends/saves from it, then closes the tab (fallback) |
+| **153+**            | Uses `browser.messages.sendMessage` / `browser.messages.saveMessage` in the background script; threaded replies (`inReplyTo` found via `messages.query`) open a reply window instead |
+| **90-152**          | Opens a compose window via `browser.compose.beginNew` / `beginReply` and sends/saves from it, then closes the tab (fallback) |
 | **below 90**        | **Not supported** - the extension refuses / cannot use `messages.sendMessage` or the compose fallback       |
 
 ## Port Configuration
