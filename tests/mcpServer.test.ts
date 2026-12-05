@@ -52,57 +52,35 @@ describe('Thunderbird MCP Server - Module Loading', () => {
 });
 
 describe('Thunderbird MCP Server - Tools Registration', () => {
-  let server: FastMCP;
+  // The tool files use the flat 2.x parameter shape. index.ts translates it
+  // once (jsonSchemaAdapter + execute) so FastMCP >= 3 accepts every tool.
+  it('registers every email, calendar, contact and automation tool with FastMCP without throwing', async () => {
+    const { getTools } = await import('../src/index');
+    const names = getTools().map((tool) => tool.name);
 
-  beforeEach(() => {
-    server = new FastMCP({
-      name: 'test-thunderbird-mcp',
-      version: '1.0.0'
+    for (const expected of ['fetch_emails', 'fetch_events', 'fetch_contacts', 'list_automation_rules']) {
+      expect(names).toContain(expected);
+    }
+  });
+
+  it('translates the flat parameter shape into a JSON Schema with a required list', async () => {
+    const { toFastMcpTool } = await import('../src/index');
+    const translated = toFastMcpTool({
+      name: 'probe',
+      description: 'd',
+      parameters: {
+        to: { type: 'string', required: true, description: 'recipient' },
+        cc: { type: 'string', required: false }
+      },
+      handler: async () => ({ success: true })
     });
-  });
 
-  it('should allow adding email tools', () => {
-    expect(() => {
-      server.addTool({
-        name: 'test_fetch_emails',
-        description: 'Test tool',
-        parameters: {} as any,
-        handler: async () => ({ success: true })
-      } as any);
-    }).not.toThrow();
-  });
-
-  it('should allow adding calendar tools', () => {
-    expect(() => {
-      server.addTool({
-        name: 'test_fetch_events',
-        description: 'Test calendar tool',
-        parameters: {} as any,
-        handler: async () => ({ success: true })
-      } as any);
-    }).not.toThrow();
-  });
-
-  it('should allow adding contact tools', () => {
-    expect(() => {
-      server.addTool({
-        name: 'test_fetch_contacts',
-        description: 'Test contact tool',
-        parameters: {} as any,
-        handler: async () => ({ success: true })
-      } as any);
-    }).not.toThrow();
-  });
-
-  it('should allow adding automation rule tools', () => {
-    expect(() => {
-      server.addTool({
-        name: 'test_list_rules',
-        description: 'Test automation tool',
-        parameters: {} as any,
-        handler: async () => ({ success: true })
-      } as any);
-    }).not.toThrow();
+    const schema = (translated.parameters as any)['~standard'].jsonSchema.input();
+    expect(schema).toEqual({
+      type: 'object',
+      properties: { to: { type: 'string', description: 'recipient' }, cc: { type: 'string' } },
+      required: ['to']
+    });
   });
 });
 

@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "@types/node": "^25.2.3",
-    "fastmcp": "^3.33.0",
+    "ajv": "^8.17.1",
+    "fastmcp": "^4.30.10",
     "webextension-polyfill": "^0.12.0"
   },
   "scripts": {
