@@ -330,7 +330,11 @@ async function handleSendEmail(request) {
       cc: toArray(request.cc),
       bcc: toArray(request.bcc),
       subject: request.subject || '',
-      body: request.body || ''
+      body: request.body || '',
+      // Without isPlainText Thunderbird interprets `body` as HTML and collapses
+      // all \n line breaks into single spaces (the mails arrived as one blob).
+      // True = body is plain text and \n are preserved as hard line breaks.
+      isPlainText: true
     };
 
     const nativeResult = (result, usedMode) => ({
