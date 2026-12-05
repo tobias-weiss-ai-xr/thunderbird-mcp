@@ -95,7 +95,7 @@ Major refactoring completed to transition from a generic HTTP API server to a pr
 - `tests/mcpServer.test.ts` - MCP server tests
 
 ### Updated Files:
-- `src/routes/automationRoutes.ts` - Fixed imports added deprecation note
+- `src/routes/automationRoutes.ts` - Fixed imports added deprecation note (removed December 2026 together with the other legacy HTTP routes)
 
 ## Files Kept Unchanged
 
@@ -103,7 +103,7 @@ True - these files still useful for reference and may be reused in extension:
 - `src/modules/emailService.ts`
 - `src/modules/calendarService.ts`
 - `src/modules/contactService.ts`
-- `src/routes/emailRoutes.ts` (now deprecated)
+- `src/routes/emailRoutes.ts` (deprecated, removed December 2026)
 - `src/utils/rulesEngine.ts`
 - `tests/emailService.test.ts`
 - `tests/calendarService.test.ts`
