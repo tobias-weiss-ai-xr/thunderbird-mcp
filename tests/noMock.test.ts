@@ -165,3 +165,35 @@ describe('No mock fallback - disconnected extension', () => {
     expect(messagesData.messages).toHaveLength(0);
   }, 20000);
 });
+
+describe('HTTP bridge bind address', () => {
+  // The bridge has no authentication and carries mail content: loopback only.
+  test('listens on 127.0.0.1, not on all interfaces', () => {
+    expect(bridge.hostname).toBe('127.0.0.1');
+  });
+
+  // The live extension announces itself only once at startup: a server started later
+  // must still recognise it, and the periodic poll is that proof.
+  // The extension polls every 2 s while a request is still pending: a message
+  // handed out twice would run a slow action (sending!) twice.
+  test('hands each queued message out exactly once', async () => {
+    await fetch(`${baseUrl}/api/extension-status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'connected' }) });
+    const pending: any = callTool('fetch_emails', {});
+    const first: any = await (await fetch(`${baseUrl}/api/messages`)).json();
+    expect(first.messages).toHaveLength(1);
+    const second: any = await (await fetch(`${baseUrl}/api/messages`)).json();
+    expect(second.messages).toHaveLength(0);
+    await fetch(`${baseUrl}/api/messages/${first.messages[0].id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ success: true, emails: [] }) });
+    const result = await pending;
+    expect(result.error).toBeUndefined();
+  });
+
+  test('a poll from the extension marks it as connected', async () => {
+    const before = await (await fetch(`${baseUrl}/health`)).json();
+    expect(before.thunderbirdConnected).toBe(false);
+    const poll = await (await fetch(`${baseUrl}/api/messages`)).json();
+    expect(poll).toEqual({ messages: [] });
+    const after = await (await fetch(`${baseUrl}/health`)).json();
+    expect(after.thunderbirdConnected).toBe(true);
+  });
+});

@@ -30,6 +30,9 @@ export type PendingResolver = (response: BridgeResponse) => void;
 // Communication state
 let thunderbirdConnected = false;
 const messageQueue = new Map<MessageId, { message: BridgeRequest; timestamp: number }>();
+// Ids already handed to the extension: a pending message is polled for every
+// 2 s and must not be dispatched twice (a slow send would go out twice).
+const handedOut = new Set<MessageId>();
 const pendingRequests = new Map<MessageId, PendingResolver>();
 
 let httpServer: any = null;
@@ -94,8 +97,9 @@ export async function sendToThunderbirdHTTP(message: BridgeRequest): Promise<Bri
     const timeout = setTimeout(() => {
       pendingRequests.delete(messageId);
       messageQueue.delete(messageId);
+      handedOut.delete(messageId);
       reject(new Error('Timeout waiting for Thunderbird response'));
-    }, 5000); // 5 second timeout
+    }, message.action === 'sendEmail' ? 15000 : 5000); // sending may search folders for the original and open a compose window
 
     // Store the resolver
     pendingRequests.set(messageId, (response: BridgeResponse) => {
@@ -122,6 +126,7 @@ export function startHTTPServer(port: number = MCP_SERVER_PORT) {
   }
 
   httpServer = serve({
+    hostname: '127.0.0.1', // loopback only: the bridge has no auth and carries mail content
     port,
     async fetch(req) {
       const url = new URL(req.url);
@@ -145,10 +150,17 @@ export function startHTTPServer(port: number = MCP_SERVER_PORT) {
 
       // Extension polls for pending messages
       if (url.pathname === '/api/messages' && req.method === 'GET') {
+        // A poll is proof of life: the extension announces itself only once at
+        // startup, so a server started after Thunderbird would never see that.
+        if (!thunderbirdConnected) {
+          thunderbirdConnected = true;
+          console.log('[MCP Server] Extension status: CONNECTED (poll)');
+        }
         const messages: any[] = [];
         for (const [id, data] of messageQueue.entries()) {
+          if (handedOut.has(id)) continue;
+          handedOut.add(id);
           messages.push({ id, ...data });
-          // Don't remove - wait for response
         }
         return new Response(JSON.stringify({ messages }), {
           headers: { 'Content-Type': 'application/json' }
@@ -164,6 +176,7 @@ export function startHTTPServer(port: number = MCP_SERVER_PORT) {
           if (resolver) {
             resolver(body as BridgeResponse);
             messageQueue.delete(messageId);
+            handedOut.delete(messageId);
           }
           return new Response(JSON.stringify({ success: true }), {
             headers: { 'Content-Type': 'application/json' }
