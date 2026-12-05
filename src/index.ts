@@ -14,13 +14,51 @@ const server = new FastMCP({
 let thunderbirdConnected = false;
 let messageQueue: Map<string, any> = new Map();
 let pendingRequests: Map<string, (response: any) => void> = new Map();
-let connectionAttempts = 0;
 const MCP_SERVER_PORT = 8642;
+
+/**
+ * Error message used whenever a tool is called without a connected extension.
+ * Exported so tests and callers can match on the exact wording.
+ */
+export const NOT_CONNECTED_ERROR = 'Thunderbird extension not connected';
+
+// Tool registry
+//
+// Every tool is registered both with FastMCP and in this local registry so the
+// handlers can be invoked directly (e.g. from tests) without spinning up the
+// MCP protocol layer.
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters?: Record<string, any>;
+  handler: (params?: any) => Promise<any>;
+}
+
+const tools: ToolDefinition[] = [];
+
+function addTool(tool: ToolDefinition): void {
+  tools.push(tool);
+  server.addTool(tool as any);
+}
+
+/**
+ * Look up a registered tool by name (mainly useful for tests).
+ */
+export function getTool(name: string): ToolDefinition | undefined {
+  return tools.find((tool) => tool.name === name);
+}
+
+/**
+ * All registered tools, ordered by registration.
+ */
+export function getTools(): ToolDefinition[] {
+  return [...tools];
+}
 
 // ============== EMAIL TOOLS ==============
 
 // Fetch emails from Thunderbird
-server.addTool({
+addTool({
   name: 'fetch_emails',
   description: 'Fetch all emails from all accounts in Thunderbird',
   parameters: {
@@ -42,8 +80,7 @@ server.addTool({
   },
   handler: async (params) => {
     try {
-      // This would communicate with the Thunderbird extension
-      // For now, we'll return a placeholder response
+      // Communicates with the Thunderbird extension; throws if it is not connected
       const result = await communicateWithThunderbird({
         action: 'fetchEmails',
         accountId: params.accountId,
@@ -64,7 +101,7 @@ server.addTool({
 });
 
 // Send an email
-server.addTool({
+addTool({
   name: 'send_email',
   description: 'Send an email via Thunderbird',
   parameters: {
@@ -111,7 +148,7 @@ server.addTool({
 });
 
 // Delete a single email
-server.addTool({
+addTool({
   name: 'delete_email',
   description: 'Delete a specific email from Thunderbird',
   parameters: {
@@ -138,7 +175,7 @@ server.addTool({
 });
 
 // Batch delete emails
-server.addTool({
+addTool({
   name: 'batch_delete_emails',
   description: 'Delete multiple emails at once',
   parameters: {
@@ -166,7 +203,7 @@ server.addTool({
 });
 
 // Batch archive emails
-server.addTool({
+addTool({
   name: 'batch_archive_emails',
   description: 'Archive multiple emails at once',
   parameters: {
@@ -196,7 +233,7 @@ server.addTool({
 // ============== CALENDAR TOOLS ==============
 
 // Fetch calendar events
-server.addTool({
+addTool({
   name: 'fetch_events',
   description: 'Fetch calendar events from Thunderbird',
   parameters: {
@@ -236,7 +273,7 @@ server.addTool({
 });
 
 // Create a calendar event
-server.addTool({
+addTool({
   name: 'create_event',
   description: 'Create a new calendar event',
   parameters: {
@@ -283,7 +320,7 @@ server.addTool({
 });
 
 // Delete a calendar event
-server.addTool({
+addTool({
   name: 'delete_event',
   description: 'Delete a calendar event',
   parameters: {
@@ -312,7 +349,7 @@ server.addTool({
 // ============== CONTACT TOOLS ==============
 
 // Fetch contacts
-server.addTool({
+addTool({
   name: 'fetch_contacts',
   description: 'Fetch contacts from Thunderbird',
   parameters: {
@@ -347,7 +384,7 @@ server.addTool({
 });
 
 // Create a contact
-server.addTool({
+addTool({
   name: 'create_contact',
   description: 'Create a new contact',
   parameters: {
@@ -384,7 +421,7 @@ server.addTool({
 });
 
 // Delete a contact
-server.addTool({
+addTool({
   name: 'delete_contact',
   description: 'Delete a contact',
   parameters: {
@@ -413,7 +450,7 @@ server.addTool({
 // ============== AUTOMATION RULES TOOLS ==============
 
 // List automation rules
-server.addTool({
+addTool({
   name: 'list_automation_rules',
   description: 'List all email automation rules',
   parameters: {},
@@ -435,7 +472,7 @@ server.addTool({
 });
 
 // Create/update an automation rule
-server.addTool({
+addTool({
   name: 'upsert_automation_rule',
   description: 'Create or update an email automation rule',
   parameters: {
@@ -460,7 +497,7 @@ server.addTool({
 });
 
 // Delete an automation rule
-server.addTool({
+addTool({
   name: 'delete_automation_rule',
   description: 'Delete an email automation rule',
   parameters: {
@@ -485,7 +522,7 @@ server.addTool({
 });
 
 // Analyze an email and extract key information
-server.addTool({
+addTool({
   name: 'analyze_email',
   description: 'Analyze email content to extract key information, sentiment, and summary',
   parameters: {
@@ -550,7 +587,7 @@ server.addTool({
 });
 
 // Auto-categorize emails based on content
-server.addTool({
+addTool({
   name: 'categorize_emails',
   description: 'Automatically categorize emails into labels (urgent, work, personal, newsletters, etc.)',
   parameters: {
@@ -605,7 +642,7 @@ server.addTool({
 });
 
 // Generate a draft reply to an email
-server.addTool({
+addTool({
   name: 'generate_draft_reply',
   description: 'Generate a draft reply to an email based on its content and context',
   parameters: {
@@ -674,7 +711,7 @@ server.addTool({
 // ============== AI-POWERED EMAIL SORTING TOOLS ==============
 
 // Get all folders for classification
-server.addTool({
+addTool({
   name: 'get_folders',
   description: 'Get all available folders from Thunderbird accounts for email classification',
   parameters: {
@@ -704,7 +741,7 @@ server.addTool({
 });
 
 // Classify a single email to suggest target folder
-server.addTool({
+addTool({
   name: 'classify_email',
   description: 'Use AI to classify an email and suggest the best target folder. Returns suggested folder, confidence score, and reasoning.',
   parameters: {
@@ -766,7 +803,7 @@ server.addTool({
 });
 
 // Auto-sort inbox - classify and optionally move emails
-server.addTool({
+addTool({
   name: 'auto_sort_inbox',
   description: 'Automatically classify and sort emails in the inbox. Can operate in preview mode (suggestions only) or execute mode (actually move emails).',
   parameters: {
@@ -901,7 +938,7 @@ server.addTool({
 });
 
 // Learn from user feedback
-server.addTool({
+addTool({
   name: 'learn_from_feedback',
   description: 'Teach the AI classifier by providing the correct folder for an email. This improves future classifications.',
   parameters: {
@@ -955,7 +992,7 @@ server.addTool({
 });
 
 // Move an email to a specific folder
-server.addTool({
+addTool({
   name: 'move_email',
   description: 'Move an email to a specific folder in Thunderbird',
   parameters: {
@@ -988,7 +1025,7 @@ server.addTool({
 });
 
 // Get training data and folder rules (for debugging/export)
-server.addTool({
+addTool({
   name: 'get_ai_training_data',
   description: 'Get the current AI training data and folder classification rules (for debugging or export)',
   parameters: {},
@@ -1014,13 +1051,14 @@ server.addTool({
 /**
  * Communicate with the Thunderbird extension
  *
- * This function handles communication with the Thunderbird extension.
- * It automatically falls back to mock responses if Thunderbird is not connected.
+ * There is deliberately NO mock fallback: if the extension is not connected the
+ * call throws, and the tool handler turns that into `{ success: false, error }`.
+ * A tool must never report success for something that did not happen.
  *
  * IMPLEMENTED: HTTP Polling Architecture
  *
  * Communication Flow:
- * 1. MCP server runs HTTP server on localhost:3476
+ * 1. MCP server runs HTTP server on localhost:8642
  * 2. Thunderbird extension polls /api/messages every 2 seconds
  * 3. When MCP tool is called:
  *    - Message is queued with unique ID
@@ -1030,46 +1068,32 @@ server.addTool({
  *    - Promise resolves with response
  *
  * Why HTTP Polling (vs Native Messaging):
- * - ✅ No system-level configuration required
- * - ✅ Works out-of-the-box
- * - ✅ Easier to debug and test
- * - ✅ Cross-platform compatible
+ * - No system-level configuration required
+ * - Works out-of-the-box
+ * - Easier to debug and test
+ * - Cross-platform compatible
  *
  * Limitations:
  * - 2-second polling latency
  * - Requires extension to be loaded in Thunderbird
  *
- * Future Enhancement: Native Messaging
- * - More secure and lower latency
- * - Requires native messaging host manifest
- * - Requires system-level registration
- * - Most seamless integration with Thunderbird
- *
  * Resources:
  * - https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging
  * - https://developer.thunderbird.net/add-ons/mailextensions
+ *
+ * @throws {Error} 'Thunderbird extension not connected' when no extension is connected
+ * @throws {Error} the original transport error (e.g. timeout) when the extension fails to answer
  */
-async function communicateWithThunderbird(message: any): Promise<any> {
-  // Check if Thunderbird is connected
+export async function communicateWithThunderbird(message: any): Promise<any> {
+  // Fail loudly instead of inventing data: an agent must never be told that an
+  // email was sent (or fetched) when nothing actually happened.
   if (!thunderbirdConnected) {
-    connectionAttempts++;
-    if (connectionAttempts <= 5) {
-      console.warn(`Thunderbird not connected (attempt ${connectionAttempts}/5). Using mock response.`);
-    }
-    // Return mock response for when Thunderbird isn't available
-    return getMockResponse(message);
+    throw new Error(NOT_CONNECTED_ERROR);
   }
 
-  try {
-    // Send actual message to Thunderbird
-    const response = await sendToThunderbirdHTTP(message);
-    connectionAttempts = 0; // Reset on success
-    return response;
-  } catch (error) {
-    console.error('Failed to communicate with Thunderbird:', error);
-    // Fall back to mock response on error
-    return getMockResponse(message);
-  }
+  // Transport errors (timeout, HTTP failure, ...) are rethrown as-is so the
+  // tool handlers can surface the real cause to the caller.
+  return sendToThunderbirdHTTP(message);
 }
 
 /**
@@ -1107,146 +1131,25 @@ async function sendToThunderbirdHTTP(message: any): Promise<any> {
   });
 }
 
-/**
- * Get mock response for when Thunderbird is not available
- */
-function getMockResponse(message: any): any {
-  switch (message.action) {
-    case 'fetchEmails':
-      return {
-        success: true,
-        emails: [
-          {
-            id: 'mock-1',
-            subject: 'Ihre Rechnung vom Januar 2024',
-            from: 'billing@amazon.de',
-            date: new Date().toISOString(),
-            body: 'Vielen Dank für Ihre Bestellung. Anbei finden Sie Ihre Rechnung.'
-          },
-          {
-            id: 'mock-2',
-            subject: 'Meeting morgen um 10 Uhr',
-            from: 'colleague@company.com',
-            date: new Date().toISOString(),
-            body: 'Hallo, morgen um 10 Uhr haben wir unser wöchentliches Team-Meeting.'
-          },
-          {
-            id: 'mock-3',
-            subject: 'GitHub: Pull Request #123 merged',
-            from: 'notifications@github.com',
-            date: new Date().toISOString(),
-            body: 'Your pull request has been merged into main branch.'
-          },
-          {
-            id: 'mock-4',
-            subject: 'Newsletter: Weekly Tech Updates',
-            from: 'newsletter@techblog.com',
-            date: new Date().toISOString(),
-            body: 'Hier sind die neuesten Tech-News der Woche. Abmelden: unsubscribe link.'
-          }
-        ]
-      };
-    case 'fetchEvents':
-      return {
-        success: true,
-        events: [
-          {
-            id: 'mock-event-1',
-            title: 'Mock Meeting',
-            start: new Date().toISOString(),
-            end: new Date(Date.now() + 3600000).toISOString(),
-            location: 'Mock Location'
-          }
-        ]
-      };
-    case 'fetchContacts':
-      return {
-        success: true,
-        contacts: [
-          {
-            id: 'mock-contact-1',
-            name: 'Mock Contact',
-            email: 'mock@example.com',
-            phone: '555-0101'
-          }
-        ]
-      };
-    case 'fetchEmail':
-      // Return specific mock email based on ID
-      const mockEmails: { [key: string]: any } = {
-        'mock-1': {
-          subject: 'Ihre Rechnung vom Januar 2024',
-          body: 'Vielen Dank für Ihre Bestellung bei Amazon. Anbei finden Sie Ihre Rechnung über EUR 49,99. Bei Fragen stehen wir Ihnen gerne zur Verfügung.',
-          from: 'billing@amazon.de',
-          date: new Date().toISOString()
-        },
-        'mock-2': {
-          subject: 'Meeting morgen um 10 Uhr',
-          body: 'Hallo zusammen, morgen um 10 Uhr haben wir unser wöchentliches Team-Meeting im Konferenzraum B. Bitte bringt eure Projekt-Updates mit.',
-          from: 'colleague@company.com',
-          date: new Date().toISOString()
-        },
-        'mock-3': {
-          subject: 'GitHub: Pull Request #123 merged',
-          body: 'Your pull request "Fix authentication bug" has been merged into the main branch by @reviewer. Great work!',
-          from: 'notifications@github.com',
-          date: new Date().toISOString()
-        },
-        'mock-4': {
-          subject: 'Newsletter: Weekly Tech Updates',
-          body: 'Hier sind die neuesten Tech-News der Woche. Um sich abzumelden, klicken Sie hier: unsubscribe link.',
-          from: 'newsletter@techblog.com',
-          date: new Date().toISOString()
-        }
-      };
-      const emailId = message.emailId || 'mock-1';
-      return {
-        success: true,
-        data: mockEmails[emailId] || mockEmails['mock-1']
-      };
-    case 'listFolders':
-      return {
-        success: true,
-        folders: [
-          { id: 'inbox', name: 'Inbox', path: '/Inbox' },
-          { id: 'finanzen', name: 'Finanzen', path: '/Finanzen' },
-          { id: 'arbeit', name: 'Arbeit', path: '/Arbeit' },
-          { id: 'entwicklung', name: 'Entwicklung', path: '/Entwicklung' },
-          { id: 'newsletter', name: 'Newsletter', path: '/Newsletter' },
-          { id: 'privat', name: 'Privat', path: '/Privat' },
-          { id: 'sent', name: 'Gesendet', path: '/Gesendet' },
-          { id: 'trash', name: 'Papierkorb', path: '/Papierkorb' }
-        ]
-      };
-    case 'moveEmail':
-      return {
-        success: true,
-        message: `Email ${message.emailId} moved to ${message.targetFolder} (simulated)`
-      };
-    default:
-      return {
-        success: true,
-        message: `${message.action || 'Operation'} completed (simulated - Thunderbird not connected)`
-      };
-  }
-}
-
 // ============== HTTP SERVER FOR EXTENSION COMMUNICATION ==============
 
 /**
  * Setup HTTP server to communicate with Thunderbird extension
  * Only starts if ENABLE_HTTP_SERVER environment variable is set
+ *
+ * Importing this module never starts the server: callers (and tests) have to
+ * call startHTTPServer() explicitly, optionally with their own port.
  */
 let httpServer: any = null;
 
-function startHTTPServer() {
+export function startHTTPServer(port: number = MCP_SERVER_PORT) {
   if (httpServer) {
     console.log('[MCP Server] HTTP server already running');
-    return;
+    return httpServer;
   }
 
   httpServer = serve({
-    port: MCP_SERVER_PORT,
+    port,
     async fetch(req) {
     const url = new URL(req.url);
 
@@ -1256,7 +1159,6 @@ function startHTTPServer() {
         const body = await req.json();
         thunderbirdConnected = body.status === 'connected';
         console.log('[MCP Server] Extension status:', thunderbirdConnected ? 'CONNECTED' : 'DISCONNECTED');
-        connectionAttempts = 0;
         return new Response(JSON.stringify({ success: true }), {
           headers: { 'Content-Type': 'application/json' }
         });
@@ -1317,7 +1219,23 @@ function startHTTPServer() {
   },
 });
 
-console.log(`[MCP Server] HTTP API listening on http://localhost:${MCP_SERVER_PORT}`);
+console.log(`[MCP Server] HTTP API listening on http://localhost:${httpServer.port ?? port}`);
+
+  return httpServer;
+}
+
+/**
+ * Stop the HTTP bridge (used by tests to release the port).
+ */
+export function stopHTTPServer(): void {
+  if (!httpServer) {
+    return;
+  }
+  httpServer.stop(true);
+  httpServer = null;
+  thunderbirdConnected = false;
+  messageQueue.clear();
+  pendingRequests.clear();
 }
 
 // Start HTTP server if enabled (not during tests)
@@ -1325,7 +1243,10 @@ if (process.env.ENABLE_HTTP_SERVER === 'true') {
   startHTTPServer();
 }
 
-// Start the MCP server
-server.start().catch(console.error);
+// Start the MCP server only when this file is the entry point. Importing the
+// module (e.g. from tests) must stay side-effect free.
+if (import.meta.main) {
+  server.start().catch(console.error);
+}
 
 export default server;
