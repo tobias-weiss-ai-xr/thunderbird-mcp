@@ -1,157 +1,77 @@
 # Testing Guide
 
-## Quick Test (Unit Tests)
+## Run Everything (including e2e)
 
-Unit tests don't require MCP server or extension to run:
+The whole suite is self-contained — no MCP server, Thunderbird or extension
+simulator needs to be running:
 
 ```bash
-bun test tests/emailService.test.ts
-bun test tests/calendarService.test.ts
-bun test tests/contactService.test.ts
-bun test tests/mcpServer.test.ts
-```
-
-Or run all unit tests:
-```bash
+bun install
 bun test
 ```
 
-## Integration Tests (End-to-End)
+Expect: **51 pass / 0 fail** in ~5s.
 
-Integration tests require both MCP server AND Thunderbird extension to be running.
+It covers:
+- unit tests for the reference service modules (email/calendar/contact)
+- the no-mock contract (`tests/noMock.test.ts`): every tool fails with
+  `Thunderbird extension not connected` when the bridge has no extension
+- end-to-end round-trips (`tests/integration.test.ts`): the HTTP bridge is
+  started in-process on an ephemeral port and a simulated extension answers
+  the polled messages over real HTTP — the full loop
+  `tool → bridge queue → extension poll/answer → tool result` runs without
+  any external process
+- tool registration/schema translation, send-modes, and extension
+  `background.js` source-level regression checks
 
-### Option 1: Manual Setup (Recommended)
+## Test Files
 
-**Terminal 1 - Start MCP Server:**
+| File | What it verifies |
+|------|------------------|
+| `tests/emailService.test.ts` | reference `emailService` module vs mocked `browser.*` |
+| `tests/calendarService.test.ts` | reference `calendarService` module |
+| `tests/contactService.test.ts` | reference `contactService` module |
+| `tests/mcpServer.test.ts` | side-effect-free module load, FastMCP tool translation |
+| `tests/noMock.test.ts` | no-mock fallback contract, bridge hand-out-once, loopback bind |
+| `tests/sendModes.test.ts` | send_email modes (`later/send/draft`), `buildSendDetails`, extension source checks |
+| `tests/toolsRegistration.test.ts` | every expected tool registered exactly once |
+| `tests/integration.test.ts` | **e2e**: bridge endpoints + full tool round-trips with a simulated extension |
+
+## Live e2e (optional, real processes)
+
+If you want to see the external story end to end:
+
 ```bash
+# Terminal 1 - MCP server with HTTP bridge
 ENABLE_HTTP_SERVER=true bun run src/index.ts
-```
 
-You should see:
-```
-[MCP Server] HTTP API listening on http://localhost:8642
-```
-
-**Terminal 2 - Start Extension Simulator:**
-```bash
+# Terminal 2 - extension simulator
 bun run scripts/simulate-extension.ts
+
+# Verify the bridge sees the extension
+curl http://localhost:8642/health   # thunderbirdConnected: true
 ```
 
-You should see:
-```
-✓ Announced connection to MCP server
-Starting message polling...
-```
+`scripts/run-all-tests.ts` automates server + simulator startup for a manual
+run of the full suite against a real server.
 
-**Terminal 3 - Run Integration Tests:**
-```bash
-ENABLE_HTTP_SERVER=true bun test tests/integration.test.ts
-```
-
-All 9 tests should pass:
-```
- 9 pass
-  0 fail
-  Ran 9 tests across 1 file.
-```
-
-### Option 2: Quick Start Script
-
-The `scripts/test-full-flow.ts` script does a quick verification:
-
-```bash
-bun run scripts/test-full-flow.ts
-```
-
-This checks:
-- MCP server health
-- Extension connection status
-- HTTP bridge endpoints
-
-## All Tests Together
-
-Run complete test suite (unit + integration):
-
-```bash
-# Note: Integration tests require manual setup (see above)
-bun test tests/emailService.test.ts
-bun test tests/calendarService.test.ts
-bun test tests/contactService.test.ts
-bun test tests/mcpServer.test.ts
-```
-
-## Test Results Reference
-
-### Unit Tests (No Server Required)
-```
-✅ tests/emailService.test.ts     - 6 pass
-✅ tests/calendarService.test.ts  - 3 pass
-✅ tests/contactService.test.ts     - 4 pass
-✅ tests/mcpServer.test.ts         - 5 pass
----
-Total: 18/18 pass (100%)
-```
-
-### Integration Tests (Require Server Running)
-```
-✅ Health endpoint                  - PASS
-✅ GET /api/messages              - PASS
-✅ Extension status announcement    - PASS
-✅ Message processing              - PASS
-✅ Health after connection          - PASS
-✅ Extension polling cycle         - PASS
-✅ Multiple poll cycles           - PASS
-✅ Invalid endpoints (404)          - PASS
-✅ Invalid JSON error (400)        - PASS
----
-Total: 9/9 pass (100%)
-```
+Note: `scripts/simulate-extension.ts` exits if the server is not yet listening
+(no retry) — start the server first and give it a second.
 
 ## Common Issues
 
-### Port Already in Use
-
-If you see `EADDRINUSE` error:
+### Port 8642 already in use
 
 ```bash
-# Windows
-netstat -ano | findstr :8642
-taskkill //PID <PID> //F
-
-# Or use different port
-export MCP_SERVER_PORT=8643 ENABLE_HTTP_SERVER=true bun run src/index.ts
+ss -tlnp | grep 8642        # find the PID
+kill -9 <PID>
 ```
 
-### Integration Tests Fail
+Port 8642 is only used for the manual/live flow. The automated e2e suite uses
+an ephemeral port and is immune to this.
 
-If integration tests fail with "ConnectionRefused":
+### A test fails with a 5 s timeout ("Timeout waiting for Thunderbird response")
 
-1. **Check MCP server is running:**
-   ```bash
-   curl http://localhost:8642/health
-   ```
-
-2. **Start extension simulator:**
-   ```bash
-   bun run scripts/simulate-extension.ts
-   ```
-
-3. **Wait 2-3 seconds** for servers to connect, then run tests.
-
-### LSP Errors in Test Files
-
-You may see LSP errors in test files. These are **expected and harmless**:
-- Type errors on `globalThis.browser` - This is intentional for mocking
-- `Cannot find name 'browser'` - Expected in test files
-
-These errors don't affect test execution.
-
-## Automated Testing CI
-
-For CI/CD pipelines, use unit tests only:
-
-```bash
-bun test
-```
-
-Integration tests should be run separately with proper server setup.
+That comes from `communicateWithThunderbird` when a queued message is never
+answered — only the manual live flow can hit this. In the automated suite an
+unanswered message is always cleaned up by the test harness.

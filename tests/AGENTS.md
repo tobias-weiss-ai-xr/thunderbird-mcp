@@ -1,40 +1,47 @@
 # AGENTS.md
 
 ## OVERVIEW
-Test suite for Thunderbird MCP server using Bun test framework with globalThis.browser mocking and integration testing via HTTP bridge.
+Test suite for the Thunderbird MCP server using Bun test (`bun:test`) with
+mocked `browser.*` globals for the reference service modules and self-contained
+end-to-end tests over the real HTTP bridge.
 
 ## STRUCTURE
 ```
-thunderbird-mcp-server/tests/
-├── calendarService.test.ts    # Calendar service unit tests
-├── contactService.test.ts    # Contact service unit tests  
-├── emailService.test.ts      # Email service unit tests
-├── integration.test.ts         # HTTP bridge integration tests
-├── mcpServer.test.ts          # MCP server functionality tests
-└── server.test.ts             # HTTP server tests
+tests/
+├── emailService.test.ts      # mail service unit tests (mock browser.*)
+├── calendarService.test.ts   # calendar service unit tests
+├── contactService.test.ts    # contact service unit tests
+├── mcpServer.test.ts         # module loading + FastMCP tool translation
+├── noMock.test.ts            # no-mock fallback contract + bridge behaviour
+├── sendModes.test.ts         # send_email modes/buildSendDetails + extension source checks
+├── toolsRegistration.test.ts # every expected tool registered exactly once
+└── integration.test.ts       # e2e: bridge endpoints + full tool round-trips
 ```
-
-## WHERE TO LOOK
-
-| Test Type | Focus | Key Patterns |
-|-----------|--------|-------------|
-| Unit Tests | Service modules | `globalThis.browser` mocking with jest.fn(), beforeEach setup |
-| Integration | HTTP bridge | Server polling, extension simulation, real HTTP requests |
-| MCP Tests | Protocol validation | FastMCP tool registration, message handling |
 
 ## CONVENTIONS
 
-**Test Framework:** Bun's built-in `@bun:test` with Jest-compatible API (describe, test, expect, beforeEach, afterEach).
+**Framework:** Bun's `@bun:test` (describe/test/expect). Do **not** use
+`@jest/globals` — the jest package is not installed.
 
-**Mocking Pattern:** `globalThis.browser` objects mocked in beforeEach with jest.fn().mockResolvedValue() for API responses.
+**Mocking pattern:** `globalThis.browser` is stubbed in `beforeEach` with plain
+objects/mock fns (`mock()` from `bun:test` or bun's global `jest.fn` compat
+alias) for the reference service modules.
 
-**Integration Testing:** Real HTTP requests to `localhost:3476` with server startup/shutdown coordination and extension simulation.
+**e2e pattern (integration.test.ts):** the bridge is started in-process via
+`startHTTPServer(0)` (ephemeral port) and a helper acts as the extension:
+poll `GET /api/messages` → `POST /api/messages/{id}` with the response. Full
+tool handlers are driven via `getTool(name).handler(...)` from `src/index`.
+This is deterministic and needs no external server — keep it that way.
 
-**Environment Control:** `ENABLE_HTTP_SERVER=false` for unit tests (isolated), true for integration tests (full stack).
+**State:** the bridge keeps module-level state (connected flag, queue). Tests
+inside a file share it and must manage it (announce connected in `beforeEach`,
+stop the server in `afterAll`).
 
 ## ANTI-PATTERNS
 
-**Never** test real Thunderbird APIs directly - always use mocked `globalThis.browser` objects.
-**Never** assume server is running - integration tests verify startup, unit tests assume mock environment.
-**Never** mix async/await patterns inconsistently - Bun test framework expects proper promise handling.
-**Avoid** direct file I/O in tests - prefer HTTP endpoints and in-memory mocks for faster execution.
+**Never** test real Thunderbird APIs directly — always mock `browser.*`.
+**Never** require an externally running server on a fixed port from the
+automated suite — that made the old integration tests flaky.
+**Never** mix `@jest/globals` with `bun:test`.
+**Avoid** sleeps to wait for async code — prefer polling loops with short
+interval + deadline (see `answerQueued` in integration.test.ts).
