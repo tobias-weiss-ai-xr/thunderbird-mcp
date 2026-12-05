@@ -16,7 +16,7 @@ Both components are **required** for full functionality. They communicate via HT
 - **Starts HTTP bridge** on port 8642
 - **Queues messages** for the extension to process
 - **Handles MCP protocol** communication with AI clients (OpenCode, etc.)
-- **Implements fallback** to mock responses when extension not connected
+- **No mock fallback** - when the extension is not connected every tool returns `{ success: false, error: 'Thunderbird extension not connected' }`
 
 ### Thunderbird Extension (extension/background.js)
 - **Installs in Thunderbird** as a WebExtension
@@ -109,16 +109,16 @@ function communicateWithThunderbird(message) {
   // Add to queue for extension to pick up
   messageQueue.set(messageId, message);
   
-  // Wait for response with 5-second timeout
-  const response = await new Promise((resolve) => {
+  // Wait for response with 5-second timeout.
+  // There is NO mock fallback: if the extension never answers, the promise is
+  // rejected with a timeout error and the tool returns success:false.
+  return new Promise((resolve, reject) => {
     pendingRequests.set(messageId, resolve);
     setTimeout(() => {
       pendingRequests.delete(messageId);
-      resolve(getMockResponse()); // Fallback if no extension
+      reject(new Error('Timeout waiting for Thunderbird response'));
     }, 5000);
   });
-  
-  return response;
 }
 ```
 
@@ -259,27 +259,20 @@ Extension sends response:
 - `upsert_automation_rule` - Create/update rule
 - `delete_automation_rule` - Delete rule
 
-## Error Handling & Fallbacks
+## Error Handling
 
 ### Extension Not Connected
-When Thunderbird extension is not loaded:
-```typescript
-// communicateWithThunderbird() waits 5 seconds
-setTimeout(() => {
-  // If no response from extension
-  resolve(getMockResponse());
-}, 5000);
+When the Thunderbird extension is not loaded, `communicateWithThunderbird()`
+throws immediately and **every** tool returns:
 
-function getMockResponse() {
-  return {
-    success: true,
-    emails: [
-      { id: 'mock-1', subject: 'Mock Email 1', ... }
-    ],
-    _mock: true // Indicates this is fallback data
-  };
-}
+```typescript
+{ success: false, error: 'Thunderbird extension not connected' }
 ```
+
+There is **no mock data** and no fabricated success: an agent must report the
+disconnected state to the user instead of retrying blindly or claiming the
+operation happened. A connected-but-silent extension surfaces the transport
+error (`Timeout waiting for Thunderbird response`) in the same way.
 
 ### Extension Error Handling
 ```javascript
@@ -300,6 +293,18 @@ async function handleMessageFromMCP(msg) {
   }
 }
 ```
+
+## Thunderbird Version Matrix
+
+`send_email` (modes `later` / `send` / `draft`) and the Outbox listing depend on
+which Thunderbird version is running. The extension chooses the send/save path
+at runtime:
+
+| Thunderbird version | Send / save mechanism                                                                                     |
+|---------------------|-----------------------------------------------------------------------------------------------------------|
+| **153+**            | Uses `browser.messages.sendMessage` / `browser.messages.saveMessage` in the background script              |
+| **90-152**          | Opens a compose window via `browser.compose.beginNew` and sends/saves from it, then closes the tab (fallback) |
+| **below 90**        | **Not supported** - the extension refuses / cannot use `messages.sendMessage` or the compose fallback       |
 
 ## Port Configuration
 
@@ -373,7 +378,7 @@ If these don't match, communication will fail.
 
 ### Timeout Strategy
 - **5-second timeout** - Balances responsiveness with Thunderbird API latency
-- **Fallback to mocks** - Allows testing without Thunderbird installed
+- **No mock fallback** - disconnected extension yields `{ success: false, error: 'Thunderbird extension not connected' }`
 - **Connection state tracking** - Avoids queueing messages when extension disconnected
 
 ## Troubleshooting

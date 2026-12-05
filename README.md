@@ -83,11 +83,12 @@ ENABLE_HTTP_SERVER=true bun run src/index.ts
 ## Project Structure
 
 - `src/`: Source code
-  - `index.ts`: Main MCP server entry point with tool definitions
+  - `index.ts`: Main MCP server entry point (wires tool groups, bridge and server startup only)
+  - `tools/`: MCP tool definitions (`email.ts`, `calendar.ts`, `contacts.ts`, `automation.ts`, `ai.ts`)
+  - `bridge/`: HTTP polling bridge to the Thunderbird extension (`http.ts`)
+  - `types/`: Shared TypeScript types (`bridge.ts`, `thunderbird.d.ts`)
   - `modules/`: Business logic services (email, calendar, contact)
-  - `routes/`: Legacy HTTP API routes (deprecated)
-  - `utils/`: Utility functions (rules engine)
-  - `types/`: TypeScript type definitions
+  - `utils/`: Utility functions (rules engine, AI service, errors, logger)
 - `tests/`: Test files
 - `extension/`: Thunderbird extension files
 - `automationRules.json`: Automation rule configuration
@@ -101,7 +102,22 @@ ENABLE_HTTP_SERVER=true bun run src/index.ts
 - `batch_delete_emails` - Delete multiple emails
 - `batch_archive_emails` - Archive multiple emails
 - `move_email` - Move an email to a specific folder
+- `get_outbox` - List messages currently in the Thunderbird Outbox (read-only)
 - `get_folders` - List all available folders for classification
+
+### send_email modes
+
+`send_email` supports three delivery modes (parameter `mode`, default `later`):
+
+| mode    | Behaviour                                                              |
+|---------|------------------------------------------------------------------------|
+| `later` | **(default)** Places the message into the **Outbox**; a human sends it  |
+| `send`  | Sends the message **immediately**                                      |
+| `draft` | Saves the message as a **draft** in the Drafts folder                  |
+
+Under the hood these map to the Thunderbird API modes `sendLater` (Outbox), `sendNow` (immediate) and `draft` (Drafts).
+
+Threading headers: pass `inReplyTo` (a bracketed Message-ID, e.g. `<abc@example.com>`) and optionally `references` (space-separated Message-IDs, defaults to `inReplyTo`). The server maps these to the `In-Reply-To` / `References` headers. Messages placed in the Outbox or Drafts can be inspected with `get_outbox` (and the Drafts folder via `fetch_emails`).
 
 ### Calendar Tools
 - `fetch_events` - Fetch calendar events
@@ -128,6 +144,18 @@ ENABLE_HTTP_SERVER=true bun run src/index.ts
 - `analyze_email` - Extract insights, sentiment, entities from email content
 - `categorize_emails` - Auto-label emails (urgent, work, personal, newsletters, etc.)
 - `generate_draft_reply` - Create AI draft responses with customizable tone
+
+## Behaviour when Thunderbird is not connected
+
+There is **no mock data** in this server. Mock fallbacks were removed on purpose: an agent must never be told that an email was sent, fetched, moved or deleted when nothing actually happened.
+
+When the Thunderbird extension is not connected, **every** tool returns:
+
+```json
+{ "success": false, "error": "Thunderbird extension not connected" }
+```
+
+The agent must **report this to the user** ("Thunderbird is not connected, I could not perform the operation") rather than retry blindly or claim success. Retrying will not help until the extension is connected in Thunderbird; check `/health` on the HTTP bridge to confirm the connection state.
 
 ## Thunderbird Extension
 
@@ -258,9 +286,8 @@ Thunderbird Email Client
    - Promise resolves
    - Response returned to OpenCode
 
-4. **Fallback Behavior**
-   - If Thunderbird not connected, returns mock responses
-   - Allows testing without Thunderbird installed
+4. **No Mock Fallback**
+   - If Thunderbird is not connected, every tool returns `{ success: false, error: 'Thunderbird extension not connected' }` - there is no mock data and nothing is reported as done (see "Behaviour when Thunderbird is not connected" below)
 
 ### Installation
 
