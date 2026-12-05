@@ -81,6 +81,44 @@ declare namespace Browser {
     export function remove(messageId: string): Promise<void>;
     export function move(messageIds: string[], targetFolderId: string): Promise<void>;
     export function update(messageId: string, properties: Partial<Message>): Promise<void>;
+    // TB 153+
+    export function sendMessage(
+      details: {
+        to: string[];
+        from?: string;
+        cc?: string[];
+        bcc?: string[];
+        subject: string;
+        body: string;
+        references?: string[];
+        customHeaders?: { name: string; value: string }[];
+      },
+      options: { mode: 'default' | 'sendLater' | 'sendNow' }
+    ): Promise<{ messages: Message[]; mode: string; headerMessageId?: string }>;
+    export function saveMessage(
+      details: {
+        to: string[];
+        from?: string;
+        cc?: string[];
+        bcc?: string[];
+        subject: string;
+        body: string;
+        references?: string[];
+        customHeaders?: { name: string; value: string }[];
+      },
+      options: { mode: 'draft' | 'template' }
+    ): Promise<{ messages: Message[]; headerMessageId?: string }>;
+  }
+
+  // TB 90-152 compose fallback (compose window).
+  namespace compose {
+    export function beginNew(tabId?: number | null, details?: any): Promise<any>;
+    export function sendMessage(tabId: number, options: { mode: 'sendLater' | 'sendNow' }): Promise<void>;
+    export function saveMessage(tabId: number, options: { mode: 'draft' | 'template' }): Promise<void>;
+  }
+
+  namespace tabs {
+    export function remove(tabId: number): Promise<void>;
   }
 
   namespace addressBooks {

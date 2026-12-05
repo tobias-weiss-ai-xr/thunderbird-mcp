@@ -3,6 +3,7 @@
 
 import { FastMCP } from 'fastmcp';
 import { serve } from 'bun';
+import { buildSendDetails } from './tools/email.ts';
 
 // Initialize FastMCP server
 const server = new FastMCP({
@@ -100,10 +101,10 @@ addTool({
   }
 });
 
-// Send an email
+// Send an email - supports later (Outbox), send (immediate), and draft (save) modes
 addTool({
   name: 'send_email',
-  description: 'Send an email via Thunderbird',
+  description: 'Send an email via Thunderbird. Mode "later" (default) places the message into the Outbox for the human to send, "send" sends it immediately, and "draft" saves it as a draft.',
   parameters: {
     to: {
       type: 'string',
@@ -129,15 +130,59 @@ addTool({
       type: 'string',
       description: 'Optional: BCC recipients',
       required: false
+    },
+    mode: {
+      type: 'string',
+      enum: ['later', 'send', 'draft'],
+      default: 'later',
+      description: "How to deliver the message: 'later' puts it into the Outbox for the human to send, 'send' sends it immediately, 'draft' saves it as a draft",
+      required: false
+    },
+    inReplyTo: {
+      type: 'string',
+      description: 'Optional: bracketed Message-ID (e.g. <abc@example.com>) used for the In-Reply-To header',
+      required: false
+    },
+    references: {
+      type: 'string',
+      description: 'Optional: space-separated Message-IDs for the References header (defaults to inReplyTo)',
+      required: false
     }
   },
   handler: async (params) => {
     try {
+      const details = buildSendDetails(params);
       const result = await communicateWithThunderbird({
         action: 'sendEmail',
-        ...params
+        to: details.to,
+        cc: details.cc,
+        bcc: details.bcc,
+        subject: details.subject,
+        body: details.body,
+        mode: details.mode,
+        inReplyTo: params.inReplyTo,
+        references: details.references
       });
       return result;
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
+});
+
+// List messages in the Thunderbird Outbox (read-only)
+addTool({
+  name: 'get_outbox',
+  description: 'List the messages currently in the Thunderbird Outbox. Read-only; the messages are only listed, not sent.',
+  parameters: {},
+  handler: async () => {
+    try {
+      return await communicateWithThunderbird({
+        action: 'listOutbox'
+      });
     } catch (error) {
       return {
         success: false,

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Thunderbird MCP Bridge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Bridge between Thunderbird and MCP server via HTTP polling",
   "applications": {
     "gecko": {
@@ -10,7 +10,9 @@
     }
   },
   "background": {
-    "scripts": ["background.js"]
+    "scripts": [
+      "background.js"
+    ]
   },
   "permissions": [
     "accountsRead",
@@ -21,6 +23,8 @@
     "contactsRead",
     "contactsWrite",
     "storage",
-    "nativeMessaging"
+    "nativeMessaging",
+    "messages.send",
+    "messages.save"
   ]
 }

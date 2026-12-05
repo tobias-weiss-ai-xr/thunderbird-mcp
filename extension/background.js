@@ -102,9 +102,10 @@ function getHandlerForAction(action) {
     'sendEmail': handleSendEmail,
     'deleteEmail': handleDeleteEmail,
     'batchDeleteEmails': handleBatchDeleteEmails,
-    'batchArchiveEmails': handleBatchArchiveEmails,
+    'batchArchiveEmails': batchArchiveEmails,
     'moveEmail': handleMoveEmail,
     'listFolders': handleListFolders,
+    'listOutbox': handleListOutbox,
     'fetchEvents': handleFetchEvents,
     'createEvent': handleCreateEvent,
     'deleteEvent': handleDeleteEvent,
@@ -238,20 +239,6 @@ async function handleListFolders(request) {
   }
 }
 
-// Batch archive emails in Thunderbird
-async function batchArchiveEmails(ids) {
-  try {
-    for (const id of ids) {
-      const message = await browser.messages.get(id);
-      await browser.messages.move([id], message.folder.id); // Move to archive folder
-    }
-    return { success: true, message: 'Emails archived successfully' };
-  } catch (error) {
-    console.error('Failed to batch archive emails:', error);
-    return { success: false, error: error.message };
-  }
-}
-
 // ============== EMAIL HANDLERS (continued) ==============
 
 async function handleFetchEmails(request) {
@@ -294,19 +281,173 @@ async function handleFetchEmails(request) {
   }
 }
 
+
+// Send an email / place it in the Outbox / save a draft.
+// - TB 153+: browser.messages.sendMessage(details, { mode }) and
+//   browser.messages.saveMessage(details, { mode: 'draft' }).
+// - TB 90-152 fallback: browser.compose.beginNew + compose.sendMessage /
+//   compose.saveMessage on the generated compose tab, then close the tab.
 async function handleSendEmail(request) {
   try {
-    const draft = await browser.messages.createDraft({
-      to: [request.to],
-      subject: request.subject,
-      body: request.body,
-      cc: request.cc ? [request.cc] : [],
-      bcc: request.bcc ? [request.bcc] : []
-    });
-    await browser.messages.send(draft.id);
-    return { success: true, message: 'Email sent successfully' };
+    const mode = request.mode || 'later';
+    const apiMode = {
+      later: 'sendLater',
+      send: 'sendNow',
+      draft: 'draft',
+      sendLater: 'sendLater',
+      sendNow: 'sendNow'
+    }[mode] || 'sendLater';
+
+    const inReplyTo = request.inReplyTo || '';
+    const references = request.references
+      ? toStringArray(request.references)
+      : (inReplyTo ? [inReplyTo] : []);
+
+    const details = {
+      to: toArray(request.to),
+      cc: toArray(request.cc),
+      bcc: toArray(request.bcc),
+      subject: request.subject || '',
+      body: request.body || '',
+      references
+    };
+
+    if (inReplyTo) {
+      details.customHeaders = [{ name: 'In-Reply-To', value: inReplyTo }];
+    }
+
+    if (apiMode === 'draft') {
+      if (browser.messages.saveMessage) {
+        // TB 153+
+        const result = await browser.messages.saveMessage(details, { mode: 'draft' });
+        return {
+          success: true,
+          mode: 'draft',
+          headerMessageId: result && result.headerMessageId,
+          messages: (result && result.messages || []).map((m) => ({
+            id: m.id,
+            subject: m.subject,
+            folder: m.folder && m.folder.name
+          }))
+        };
+      }
+      // Fallback (TB 90-152): compose window, save draft, close the tab.
+      const tab = await browser.compose.beginNew(undefined, details);
+      try {
+        await browser.compose.saveMessage(tab.id, { mode: 'draft' });
+      } finally {
+        await browser.tabs.remove(tab.id);
+      }
+      return { success: true, mode: 'draft' };
+    }
+
+    if (browser.messages.sendMessage) {
+      // TB 153+
+      const result = await browser.messages.sendMessage(details, { mode: apiMode }); // 'sendLater' | 'sendNow'
+      return {
+        success: true,
+        mode: apiMode,
+        headerMessageId: result && result.headerMessageId,
+        messages: (result && result.messages || []).map((m) => ({
+          id: m.id,
+          subject: m.subject,
+          folder: m.folder && m.folder.name
+        }))
+      };
+    }
+
+    // Fallback (TB 90-152): compose window, send, close the tab.
+    const tab = await browser.compose.beginNew(undefined, details);
+    try {
+      await browser.compose.sendMessage(tab.id, { mode: apiMode }); // 'sendLater' | 'sendNow'
+    } finally {
+      await browser.tabs.remove(tab.id);
+    }
+    return { success: true, mode: apiMode };
   } catch (error) {
     console.error('[Extension] Failed to send email:', error);
+    throw error;
+  }
+}
+
+// Normalize a recipient value (array or comma-separated string) into an array.
+function toArray(value) {
+  if (Array.isArray(value)) return value;
+  if (!value) return [];
+  return String(value).split(/\s*,\s*/).filter(Boolean);
+}
+
+// Normalize a reference value (array or space-separated string) into an array.
+function toStringArray(value) {
+  if (Array.isArray(value)) return value;
+  if (!value) return [];
+  return String(value).split(/\s+/).filter(Boolean);
+}
+
+// True when the folder is the Outbox (folder.type === 'outbox' in TB 115+, or
+// flagged with the legacy 'Queue' flag).
+function isOutboxFolder(folder) {
+  if (folder.type === 'outbox') return true;
+  const flags = folder.flagged || [];
+  return flags.some((flag) => String(flag).toLowerCase() === 'queue');
+}
+
+// Format a MailAddress[] (or plain string) as a comma-separated list of emails.
+function mailAddressStrings(addresses) {
+  if (!addresses) return '';
+  if (typeof addresses === 'string') return addresses;
+  return addresses.map((a) => (a && a.email) ? a.email : (a || '')).join(', ');
+}
+
+// List messages in the Outbox (read-only).
+async function handleListOutbox(request) {
+  try {
+    const accounts = await browser.accounts.list();
+    let outbox = null;
+    let outboxAccountId = null;
+
+    for (const account of accounts) {
+      const folders = await browser.folders.list(account.id);
+
+      // Descend recursively through subFolders.
+      const stack = [...folders];
+      while (stack.length && !outbox) {
+        const folder = stack.shift();
+        if (isOutboxFolder(folder)) {
+          outbox = folder;
+          outboxAccountId = account.id;
+          break;
+        }
+        if (folder.subFolders && folder.subFolders.length) {
+          stack.unshift(...folder.subFolders);
+        }
+      }
+      if (outbox) break;
+    }
+
+    if (!outbox) {
+      return { success: false, error: 'Outbox folder not found' };
+    }
+
+    const messages = await browser.messages.list(outbox.id);
+
+    return {
+      success: true,
+      folder: {
+        accountId: outboxAccountId || outbox.accountId,
+        name: outbox.name,
+        path: outbox.path
+      },
+      messages: messages.map((m) => ({
+        id: m.id,
+        subject: m.subject,
+        to: mailAddressStrings(m.recipients),
+        cc: mailAddressStrings(m.ccList),
+        date: m.date
+      }))
+    };
+  } catch (error) {
+    console.error('[Extension] Failed to list outbox:', error);
     throw error;
   }
 }
@@ -334,18 +475,22 @@ async function handleBatchDeleteEmails(request) {
   }
 }
 
+
 // Batch archive emails in Thunderbird
-async function handleBatchArchiveEmails(request) {
+async function batchArchiveEmails(request) {
   try {
     for (const id of request.ids) {
       const message = await browser.messages.get(id);
-      // Try to move to Archive folder or recycle folder
-      await browser.messages.move([id], message.folder.id);
+      const archiveFolderId = message.folder && message.folder.archiveFolder && message.folder.archiveFolder.id;
+      if (!archiveFolderId) {
+        return { success: false, error: 'archive folder not found' };
+      }
+      await browser.messages.update(id, { newFolderId: archiveFolderId });
     }
     return { success: true, message: 'Emails archived successfully' };
   } catch (error) {
     console.error('[Extension] Failed to batch archive emails:', error);
-    throw error;
+    return { success: false, error: error.message };
   }
 }
 
