@@ -363,12 +363,11 @@ async function handleSendEmail(request) {
     };
 
     if (apiMode === 'draft') {
-      if (browser.messages.saveMessage && replyToId === null) {
-        return nativeResult(
-          await browser.messages.saveMessage(details, { mode: 'draft' }),
-          'draft'
-        );
-      }
+      // Drafts go through the compose window on purpose: the native
+      // messages.saveMessage path (TB 136+) re-flows the body into
+      // format="flowed" and collapses the \n\n paragraph breaks into one
+      // text blob (observed 2026-12-07 on draft #53). The compose path is the
+      // human-equivalent flow and preserves plain-text formatting.
       await viaComposeWindow((tabId) => browser.compose.saveMessage(tabId, { mode: 'draft' }));
       return { success: true, mode: 'draft' };
     }
