@@ -35,6 +35,35 @@ export type PendingResolver = (response: BridgeResponse) => void;
 /**
  * One HTTP polling bridge. Keep one per process unless you need isolation.
  */
+/**
+ * Kill whatever currently listens on the MCP bridge port (usually a stale
+ * thunderbird-mcp instance left over from an earlier pi session) so a fresh
+ * server can bind. Returns true when the port should be free afterwards.
+ */
+export function freeStaleListener(port: number): boolean {
+  try {
+    if (process.platform === 'win32') {
+      const out = Bun.spawnSync(['netstat', '-ano'], { stdout: 'pipe' }).stdout.toString();
+      for (const line of out.split(/\r?\n/)) {
+        if (!line.includes(`127.0.0.1:${port}`) || !line.includes('LISTENING')) {
+          continue;
+        }
+        const pid = line.trim().split(/\s+/).pop();
+        if (pid && /^\d+$/.test(pid) && Number(pid) !== process.pid) {
+          Bun.spawnSync(['taskkill', '/PID', pid, '/F']);
+        }
+      }
+    } else {
+      Bun.spawnSync(['fuser', '-k', '-n', 'tcp', String(port)]);
+    }
+    // Give the OS a moment to release the socket before the retry binds.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class Bridge {
   private connected = false;
   private readonly messageQueue = new Map<MessageId, { message: BridgeRequest; timestamp: number }>();
@@ -129,10 +158,7 @@ export class Bridge {
     // can reach the queue regardless of what `this` is inside the callback.
     const bridge = this;
 
-    this.httpServer = serve({
-      hostname: '127.0.0.1',
-      port,
-      async fetch(req) {
+    const fetchHandler = async (req: Request): Promise<Response> => {
         const url = new URL(req.url);
 
         // Extension status endpoint (extension announces it's connected)
@@ -207,8 +233,26 @@ export class Bridge {
         }
 
         return new Response('Not Found', { status: 404 });
+      };
+
+    const bind = () => serve({ hostname: '127.0.0.1', port, fetch: fetchHandler });
+
+    const maxAttempts = 3;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        this.httpServer = bind();
+        break;
+      } catch (err) {
+        // Root cause 2026-12-07: a stale thunderbird-mcp instance from an earlier
+        // pi session can still own the port; a fresh instance then died at module
+        // load (EADDRINUSE) before the MCP handshake, so its tools never appeared.
+        // Free the stale listener and retry a few times instead of crashing.
+        const last = attempt >= maxAttempts;
+        if (last || !freeStaleListener(port)) {
+          throw err;
+        }
       }
-    });
+    }
 
     console.log(`[MCP Server] HTTP API listening on http://localhost:${this.httpServer.port ?? port}`);
 

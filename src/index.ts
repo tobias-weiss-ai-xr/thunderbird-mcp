@@ -85,9 +85,15 @@ for (const tool of [...emailTools, ...calendarTools, ...contactTools, ...automat
   addTool(tool);
 }
 
-// Start HTTP server if enabled (not during tests)
+// Start HTTP server if enabled (not during tests). A bridge bind failure
+// (e.g. EADDRINUSE from a stale instance) must never take down the MCP server:
+// tools stay visible and surface "extension not connected" on call instead.
 if (process.env.ENABLE_HTTP_SERVER === 'true') {
-  startHTTPServer();
+  try {
+    startHTTPServer();
+  } catch (err) {
+    console.error('[MCP Server] HTTP bridge failed to start (MCP continues):', err);
+  }
 }
 
 // Start the MCP server only when this file is the entry point. Importing the
