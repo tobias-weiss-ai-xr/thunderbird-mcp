@@ -21,7 +21,10 @@
 import { serve } from 'bun';
 import type { BridgeRequest, BridgeResponse, MessageId } from '../types/bridge.ts';
 
-export const MCP_SERVER_PORT = 8642;
+// Default 8644 — NOT 8642: the extension's host permission pins
+// http://127.0.0.1:8644/*, and 8644 keeps this bridge side-by-side with
+// thunderbird-archive's bridge on 8642.
+export const MCP_SERVER_PORT = Number(process.env.MCP_SERVER_PORT) || 8644;
 
 /**
  * Error message used whenever a tool is called without a connected extension.
@@ -88,7 +91,7 @@ export class Bridge {
    * happen.
    *
    * Communication Flow:
-   * 1. MCP server runs HTTP server on localhost:8642
+   * 1. MCP server runs HTTP server on 127.0.0.1:8644
    * 2. Thunderbird extension polls /api/messages every 2 seconds
    * 3. When an MCP tool is called:
    *    - Message is queued with a unique ID
@@ -158,7 +161,27 @@ export class Bridge {
     // can reach the queue regardless of what `this` is inside the callback.
     const bridge = this;
 
+    // The extension page is cross-origin (moz-extension://) to this loopback
+    // server, so every response needs CORS headers — without them the browser
+    // throws NetworkError and the extension can never read a response.
+    const cors = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Max-Age': '86400',
+    };
+    const respond = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json', ...cors },
+      });
+
     const fetchHandler = async (req: Request): Promise<Response> => {
+        // Preflight for the announce POST (Content-Type: application/json)
+        if (req.method === 'OPTIONS') {
+          return new Response(null, { status: 204, headers: cors });
+        }
+
         const url = new URL(req.url);
 
         // Extension status endpoint (extension announces it's connected)
@@ -167,14 +190,9 @@ export class Bridge {
             const body: any = await req.json();
             bridge.connected = body.status === 'connected';
             console.log('[MCP Server] Extension status:', bridge.connected ? 'CONNECTED' : 'DISCONNECTED');
-            return new Response(JSON.stringify({ success: true }), {
-              headers: { 'Content-Type': 'application/json' }
-            });
+            return respond({ success: true });
           } catch {
-            return new Response(JSON.stringify({ success: false, error: 'Invalid request' }), {
-              status: 400,
-              headers: { 'Content-Type': 'application/json' }
-            });
+            return respond({ success: false, error: 'Invalid request' }, 400);
           }
         }
 
@@ -193,9 +211,7 @@ export class Bridge {
             bridge.handedOut.add(id);
             messages.push({ id, ...data });
           }
-          return new Response(JSON.stringify({ messages }), {
-            headers: { 'Content-Type': 'application/json' }
-          });
+          return respond({ messages });
         }
 
         // Extension sends the response to a message
@@ -209,30 +225,23 @@ export class Bridge {
               bridge.messageQueue.delete(messageId);
               bridge.handedOut.delete(messageId);
             }
-            return new Response(JSON.stringify({ success: true }), {
-              headers: { 'Content-Type': 'application/json' }
-            });
+            return respond({ success: true });
           } catch {
-            return new Response(JSON.stringify({ success: false, error: 'Invalid request' }), {
-              status: 400,
-              headers: { 'Content-Type': 'application/json' }
-            });
+            return respond({ success: false, error: 'Invalid request' }, 400);
           }
         }
 
         // Health check
         if (url.pathname === '/health' && req.method === 'GET') {
-          return new Response(JSON.stringify({
+          return respond({
             status: 'ok',
             thunderbirdConnected: bridge.connected,
             pendingMessages: bridge.messageQueue.size,
             timestamp: Date.now()
-          }), {
-            headers: { 'Content-Type': 'application/json' }
           });
         }
 
-        return new Response('Not Found', { status: 404 });
+        return respond({ error: 'Not Found' }, 404);
       };
 
     const bind = () => serve({ hostname: '127.0.0.1', port, fetch: fetchHandler });
@@ -254,7 +263,7 @@ export class Bridge {
       }
     }
 
-    console.log(`[MCP Server] HTTP API listening on http://localhost:${this.httpServer.port ?? port}`);
+    console.log(`[MCP Server] HTTP API listening on http://127.0.0.1:${this.httpServer.port ?? port}`);
 
     return this.httpServer;
   }

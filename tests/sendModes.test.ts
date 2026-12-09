@@ -120,7 +120,9 @@ describe('extension background.js source', () => {
     for (const permission of [
       'accountsRead', 'messagesRead', 'messagesMove', 'messagesDelete',
       'messages.send', 'messages.save', 'compose.send', 'compose.save',
-      'http://localhost/*'
+      // The extension must target 127.0.0.1:8644 — localhost can resolve to
+      // ::1 on hosts where the server binds IPv4 only.
+      'http://127.0.0.1:8644/*'
     ]) {
       expect(manifest.permissions).toContain(permission);
     }

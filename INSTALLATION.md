@@ -52,7 +52,7 @@ bun run src/index.ts
 
 You should see:
 ```
-[MCP Server] HTTP API listening on http://localhost:8642
+[MCP Server] HTTP API listening on http://127.0.0.1:8644
 [Extension] Successfully connected to MCP server
 [MCP Server] Extension status: CONNECTED
 ```
@@ -61,7 +61,7 @@ You should see:
 
 **Check MCP Server Health:**
 ```bash
-curl http://localhost:8642/health
+curl http://127.0.0.1:8644/health
 ```
 
 Expected response:
@@ -230,9 +230,10 @@ await delete_automation_rule({ ruleId: 'rule-123' });
    - Look for errors on startup
    - Check for: `Thunderbird MCP Bridge extension loaded`
 
-2. **Verify Port** - Must be 8642 in both files:
-   - `src/index.ts` line 18: `const MCP_SERVER_PORT = 8642;`
-   - `extension/background.js` line 7: `const MCP_SERVER_URL = 'http://localhost:8642';`
+2. **Verify Port** - Must be 8644 in both files (or set `MCP_SERVER_PORT` on
+   the server to match):
+   - `src/bridge/http.ts`: `export const MCP_SERVER_PORT = Number(process.env.MCP_SERVER_PORT) || 8644;`
+   - `extension/background.js`: `const MCP_SERVER_PORT = 8644;`
 
 3. **Restart Thunderbird** after changing extension code
 
@@ -241,7 +242,7 @@ await delete_automation_rule({ ruleId: 'rule-123' });
 
 5. **Test HTTP Bridge:**
    ```bash
-   curl http://localhost:8642/health
+   curl http://127.0.0.1:8644/health
    ```
 
 ### Messages Not Processing
@@ -256,7 +257,7 @@ await delete_automation_rule({ ruleId: 'rule-123' });
 
 2. **Verify Message Queue:**
    ```bash
-   curl http://localhost:8642/health
+   curl http://127.0.0.1:8644/health
    # Check "pendingMessages" count
    ```
 
@@ -273,7 +274,7 @@ await delete_automation_rule({ ruleId: 'rule-123' });
 **Windows:**
 ```bash
 # Find process using port
-netstat -ano | findstr :8642
+netstat -ano | findstr :8644
 
 # Kill the process (replace <PID> with actual PID)
 taskkill /PID <PID> /F
@@ -368,8 +369,8 @@ MCP_DEBUG=true bun run src/index.ts
 **Trace HTTP Traffic:**
 ```bash
 # Use curl to manually test endpoints
-curl http://localhost:8642/health
-curl http://localhost:8642/api/messages
+curl http://127.0.0.1:8644/health
+curl http://127.0.0.1:8644/api/messages
 ```
 
 ## Production Deployment
@@ -415,7 +416,7 @@ cd ..
 
 ### Local-Only Deployment
 
-- HTTP bridge (`localhost:8642`) is not exposed to network
+- HTTP bridge (`127.0.0.1:8644`) is not exposed to network
 - No authentication required for local use
 - Extension communicates only with local MCP server
 

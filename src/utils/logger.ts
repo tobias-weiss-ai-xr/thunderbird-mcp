@@ -26,7 +26,7 @@ class Logger {
   private enabled: boolean = true;
 
   constructor() {
-    this.enabled = process.env.MCP_DEBUG === 'true' || process.env.DEBUG?.includes('thunderbird');
+    this.enabled = process.env.MCP_DEBUG === 'true' || Boolean(process.env.DEBUG?.includes('thunderbird'));
   }
 
   private log(level: LogLevel, message: string, context?: any) {

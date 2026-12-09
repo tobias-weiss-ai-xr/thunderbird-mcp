@@ -3,8 +3,11 @@
 
 console.log('Thunderbird MCP Bridge extension loaded');
 
-// MCP Server configuration
-const MCP_SERVER_URL = 'http://localhost:8642';
+// MCP Server configuration. Port differs from the thunderbird-archive driver's
+// 8642 so both bridges can run side by side. Use 127.0.0.1 (not localhost): the
+// server binds IPv4 only and localhost may resolve to ::1.
+const MCP_SERVER_PORT = 8644;
+const MCP_SERVER_URL = 'http://127.0.0.1:' + MCP_SERVER_PORT;
 let mcpServerConnected = false;
 
 // Notify MCP server that extension is loaded

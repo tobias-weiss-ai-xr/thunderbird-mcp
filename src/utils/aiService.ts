@@ -63,7 +63,7 @@ export function initializeAI(config?: Partial<AIConfig>): void {
     aiConfig = { ...aiConfig, ...config };
   } else {
     // Load from environment variables
-    aiConfig.provider = process.env.AI_PROVIDER || 'rule-based';
+    aiConfig.provider = (process.env.AI_PROVIDER || 'rule-based') as AIConfig['provider'];
     aiConfig.apiKey = process.env.AI_API_KEY || '';
     aiConfig.model = process.env.AI_MODEL || 'gpt-4';
     aiConfig.endpoint = process.env.AI_ENDPOINT || '';
@@ -212,7 +212,7 @@ function analyzeSentiment(subject: string, body: string): SentimentAnalysis {
     if (text.includes(word)) negativeCount++;
   });
 
-  const keyPhrases = [];
+  const keyPhrases: string[] = [];
   positiveKeywords.forEach(word => {
     if (text.includes(word)) keyPhrases.push(word);
   });

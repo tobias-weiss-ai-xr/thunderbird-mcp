@@ -175,7 +175,7 @@ The server communicates with Thunderbird through a companion extension located i
 - **MCP Protocol**: Uses FastMCP framework for tool definitions
 - **Type Safety**: Full TypeScript support with custom type definitions
 - **Module System**: ESM modules with ES2022 target
-- **Communication**: HTTP polling bridge to Thunderbird extension on port **8642**
+- **Communication**: HTTP polling bridge to Thunderbird extension on port **8644**
 - **OpenCode**: Integrated as local MCP server for AI-assisted development
 - **Components**: MCP server and Thunderbird extension work together (see ARCHITECTURE.md)
 
@@ -197,7 +197,7 @@ bun run build
 ✅ 22 tools defined (email, calendar, contact, automation, AI sorting, AI analysis)
 ✅ TypeScript type definitions
 ✅ All tests passing
-✅ HTTP polling bridge to Thunderbird extension implemented (port 8642)
+✅ HTTP polling bridge to Thunderbird extension implemented (port 8644)
 ✅ AI-powered email sorting with rule-based classification
 ✅ Learning from user feedback
 ✅ Extension simulator for testing without Thunderbird
@@ -255,7 +255,7 @@ The thunderbird-mcp server communicates with Thunderbird via an HTTP polling bri
 OpenCode/AI Client
     ↓ (MCP Protocol)
 MCP Server (src/index.ts)
-     ↓ (HTTP Server: localhost:8642)
+     ↓ (HTTP Server: 127.0.0.1:8644)
      ├─ GET /api/messages         ← Extension polls here
      ├─ POST /api/messages/{id}   ← Extension sends responses here
      └─ POST /api/extension-status ─ Extension announces connection
@@ -269,7 +269,7 @@ Thunderbird Email Client
 
 1. **MCP Server Startup**
    - Starts MCP protocol server (stdio/stderr)
-    - Starts HTTP server on localhost:8642
+    - Starts HTTP server on 127.0.0.1:8644
     - Waits for extension to connect
 
 2. **Extension Startup**
@@ -303,11 +303,11 @@ To enable actual Thunderbird integration:
 
 2. **Verify connection**:
     - Server logs should show "Extension status: CONNECTED"
-    - Check health endpoint: `curl http://localhost:8642/health`
+    - Check health endpoint: `curl http://127.0.0.1:8644/health`
 
 ### Configuration
 
 Environment variables:
 - `ENABLE_HTTP_SERVER=false` - Start MCP server without HTTP bridge (useful for testing)
-- `MCP_SERVER_PORT=8642` - Override default MCP server port (must match extension)
-- Default: HTTP bridge is enabled on port 8642
+- `MCP_SERVER_PORT=8644` - Override the default MCP server port (must match the extension's host permission; default `8644` so it runs side by side with thunderbird-archive's bridge on `8642`)
+- Default: HTTP bridge is enabled on port `8644`
